@@ -15,6 +15,7 @@ npm run db:seed             # 2 CROs, settings, templates, question tree
 npm run dev                 # the app, http://localhost:3000
 npm run worker              # in a second terminal: calls tick() every 5 seconds
 npm test                    # vitest against a real Postgres test database
+npm run e2e                 # Playwright browser tests (first time: npx playwright install chromium)
 ```
 
 Log in at `/admin` with `ADMIN_PASSWORD`. Fire a payment from **Simulate**, then use the clock bar (+1 hour, +4 hours, jump to next due job) to move time. Parent form and student app links are in the message bodies on the student page and in **Outbox**. On a host that cannot run the worker, point a cron at `POST /api/tick`.

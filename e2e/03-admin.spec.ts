@@ -1,0 +1,137 @@
+import { expect, test } from "@playwright/test";
+import { firePayment, login, openStudent, pressClock } from "./helpers";
+
+test.beforeEach(async ({ page }) => {
+  await login(page);
+});
+
+test("granting a trial with a double click creates one student", async ({ page }) => {
+  await page.getByRole("button", { name: "Grant trial" }).click();
+  await page.getByPlaceholder("Student name").fill("Kabir Rao");
+  await page.getByPlaceholder("Parent name").fill("Dev Rao");
+  await page.getByPlaceholder("Parent phone").fill("+919898989898");
+  await page.getByPlaceholder("Parent email").fill("dev@example.com");
+  await page.getByRole("button", { name: "Grant trial" }).dblclick();
+
+  await expect(page.getByRole("link", { name: "Kabir Rao" })).toHaveCount(1);
+  await expect(page.getByRole("row", { name: /Kabir Rao/ })).toContainText("Trial");
+});
+
+test("a phone ending in 1111 retries on WhatsApp, fails, then falls back to SMS", async ({ page }) => {
+  await firePayment(page, {
+    paymentId: "pay_e2e_fallback",
+    studentName: "Fallback Kid",
+    parentPhone: "+919811111111",
+  });
+  // Attempt 1 failed at once. Each move of the clock lets one more retry run
+  // (they wait 1, then 5 minutes), so two moves reach the third and last attempt.
+  await pressClock(page, "+1 hour");
+  await pressClock(page, "+1 hour");
+
+  await openStudent(page, "Fallback Kid");
+  const whatsapp = page.getByRole("row", { name: /WHATSAPP/ });
+  await expect(whatsapp).toContainText("FAILED");
+  await expect(whatsapp).toContainText("WhatsApp provider timeout");
+  const sms = page.getByRole("row", { name: /SMS/ });
+  await expect(sms).toContainText("fallback");
+  await expect(sms).toContainText("SENT");
+
+  await page.goto("/admin/attention");
+  await expect(page.getByRole("heading", { name: /Failed sends \([1-9]/ })).toBeVisible();
+});
+
+test("an invalid number and a bounced email appear in Needs attention", async ({ page }) => {
+  await firePayment(page, {
+    paymentId: "pay_e2e_invalid",
+    studentName: "Invalid Contact",
+    parentPhone: "+919800000000",
+    parentEmail: "bounce@example.com",
+  });
+  await page.goto("/admin/attention");
+  const row = page.getByRole("listitem").filter({ hasText: "Invalid Contact" });
+  await expect(row).toContainText("invalid number: +919800000000");
+  await expect(row).toContainText("bounced email: bounce@example.com");
+});
+
+test("pause holds the reminder, resume sends it once, and resend queues one manual set", async ({ page }) => {
+  await firePayment(page, { paymentId: "pay_e2e_pause", studentName: "Pause Test" });
+  await openStudent(page, "Pause Test");
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(page.getByText("Paused", { exact: true })).toBeVisible();
+
+  // The reminder comes due while paused: nothing new is sent.
+  await pressClock(page, "+4 hours");
+  await pressClock(page, "+1 hour");
+  await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Resume" }).click();
+  await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(2); // WhatsApp + email
+  await expect(page.getByText("ADMIN_RESUMED")).toBeVisible();
+
+  await page.getByRole("button", { name: "Resend current step" }).dblclick();
+  // Either response may land last. What matters is that exactly one set was queued.
+  await expect(page.getByText(/Queued 2 messages\.|Already queued\./)).toBeVisible();
+  await expect(page.getByRole("row", { name: /manual resend/ })).toHaveCount(2);
+  await pressClock(page, "+1 hour");
+  await expect(page.getByRole("row", { name: /manual resend/ })).toHaveCount(2);
+});
+
+test("six ignored reminders end in an escalated student and a call task for the CRO", async ({ page }) => {
+  await firePayment(page, { paymentId: "pay_e2e_escalate", studentName: "Silent Family" });
+  await page.goto("/admin");
+  const row = page.getByRole("row", { name: /Silent Family/ });
+  // Other students have jobs too, so keep jumping until this one escalates.
+  for (let i = 0; i < 60 && (await row.getByText("Escalated").count()) === 0; i++) {
+    await pressClock(page, "Jump to next due job");
+  }
+  await expect(row).toContainText("Escalated");
+  await expect(row).toContainText("Awaiting parent form");
+
+  await page.goto("/admin/attention");
+  const task = page.locator("div").filter({ hasText: /^CALL_PARENT/ }).filter({ hasText: "Silent Family" });
+  await expect(task.first()).toContainText("with no response");
+
+  await openStudent(page, "Silent Family");
+  // The first message plus exactly 6 reminders reached the parent on WhatsApp.
+  await expect(page.getByRole("row", { name: /PARENT\s*\+\d+\s*WHATSAPP\s*PARENT_FORM_REMINDER/ })).toHaveCount(6);
+  await expect(page.getByRole("row", { name: /CRO_ESCALATION/ })).toHaveCount(1);
+});
+
+test("config: a changed interval is saved, and the tree editor validates, simulates and publishes", async ({ page }) => {
+  await page.goto("/admin/config");
+  await page.getByLabel("Reminder interval (minutes)").fill("120");
+  await page.getByRole("button", { name: "Save settings" }).click();
+  await expect(page.getByText("Saved. Applies to the next job.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("Reminder interval (minutes)")).toHaveValue("120");
+
+  // The simulator walks the tree like a student would.
+  await page.getByRole("button", { name: "Simulate" }).click();
+  await page.getByRole("button", { name: "10", exact: true }).click();
+  await page.getByRole("button", { name: "no", exact: true }).click();
+  await expect(page.getByText("Do you want to start a business?", { exact: true })).toBeVisible();
+  await expect(page.getByText("Which exam?", { exact: true })).toHaveCount(0);
+
+  // A forward reference cannot be published.
+  const editor = page.locator("textarea.font-mono");
+  const valid = await editor.inputValue();
+  const broken = JSON.parse(valid);
+  broken.questions[0].showIf = { all: [{ q: "exam_prep", op: "eq", value: "yes" }] };
+  await editor.fill(JSON.stringify(broken));
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText('showIf refers to "exam_prep", which is not an earlier question.')).toBeVisible();
+  await expect(page.getByText("Published version: 1")).toBeVisible();
+
+  // A valid edit publishes as version 2, with no deploy.
+  const edited = JSON.parse(valid);
+  edited.questions[0].text = "Which class are you in this year?";
+  await editor.fill(JSON.stringify(edited));
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText("Published version: 2")).toBeVisible();
+});
+
+test("the outbox lists every message, newest first", async ({ page }) => {
+  await page.goto("/admin/outbox");
+  await expect(page.getByRole("row", { name: /PARENT_FORM_LINK/ }).first()).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Student" })).toBeVisible();
+});

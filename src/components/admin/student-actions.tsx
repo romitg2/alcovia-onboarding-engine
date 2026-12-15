@@ -60,7 +60,12 @@ export function StudentActions({ studentId, paused, croId, cros, canResend }: Pr
           ))}
         </select>
       </label>
-      {resend.data && <span className="text-muted-foreground">Queued {resend.data.queued} messages.</span>}
+      {resend.data && (
+        <span className="text-muted-foreground">
+          {/* A double click sends the same request twice. The second one is a duplicate and queues nothing. */}
+          {resend.data.duplicate ? "Already queued." : `Queued ${resend.data.queued} messages.`}
+        </span>
+      )}
       {(setPaused.error || resend.error || reassign.error) && (
         <span className="text-destructive">
           {setPaused.error?.message ?? resend.error?.message ?? reassign.error?.message}
