@@ -1,6 +1,7 @@
 "use client";
 
 import { useParams } from "next/navigation";
+import { StudentActions } from "@/components/admin/student-actions";
 import { MessageTable } from "@/components/admin/message-table";
 import { Badge } from "@/components/ui/badge";
 import { formatDuration, formatTime, STAGE_NAMES } from "@/lib/format";
@@ -33,6 +34,13 @@ export default function StudentPage() {
           {student.phoneInvalid && <Badge variant="destructive">Invalid phone</Badge>}
           {student.emailInvalid && <Badge variant="destructive">Email bounced</Badge>}
         </p>
+        <StudentActions
+          studentId={student.id}
+          paused={student.paused}
+          croId={student.croId}
+          cros={detail.data.cros}
+          canResend={student.stage === "AWAITING_PARENT_FORM" || student.stage === "AWAITING_FIRST_LOGIN"}
+        />
       </div>
 
       <section>

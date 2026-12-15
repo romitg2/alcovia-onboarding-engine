@@ -1,11 +1,13 @@
-import { Stage } from "@prisma/client";
+import { Stage, type Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { ADMIN_COOKIE, safeEqual, sessionValue } from "../auth";
-import { getSettings, nowFrom } from "../clock";
+import { getSettings, now, nowFrom } from "../clock";
 import { db } from "../db";
 import { applyEvent } from "../engine/applyEvent";
 import { fastForward, jumpToNextDueJob } from "../engine/fastForward";
+import { reassignCro, resendCurrentStep, setPaused } from "../engine/overrides";
+import { validateTree } from "../engine/questions";
 import { tick } from "../engine/tick";
 import { signWebhook } from "../webhook";
 import { adminProcedure, publicProcedure, router } from "../trpc";
@@ -16,6 +18,8 @@ export const entryInput = z.object({
   parentPhone: z.string().trim().min(8),
   parentEmail: z.email(),
 });
+
+const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 export const adminRouter = router({
   // The only admin procedure that works without the cookie.
@@ -151,4 +155,138 @@ export const adminRouter = router({
       });
       return { body, signature: signWebhook(body) };
     }),
+
+  // ---- Overrides ----
+
+  setPaused: adminProcedure
+    .input(z.object({ studentId: z.string(), paused: z.boolean() }))
+    .mutation(async ({ input }) => {
+      await setPaused(input.studentId, input.paused);
+      // On resume, whatever was waiting goes out now (if inside the send window).
+      await tick();
+      return { ok: true };
+    }),
+
+  resend: adminProcedure
+    .input(z.object({ studentId: z.string(), requestId: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      const result = await resendCurrentStep(input.studentId, input.requestId);
+      await tick();
+      return result;
+    }),
+
+  reassign: adminProcedure
+    .input(z.object({ studentId: z.string(), croId: z.string() }))
+    .mutation(async ({ input }) => {
+      await reassignCro(input.studentId, input.croId);
+      return { ok: true };
+    }),
+
+  // ---- Needs attention ----
+
+  // Computed by queries over Message, CroTask and Student. Nothing here is a stored flag.
+  attention: adminProcedure.query(async () => {
+    const settings = await getSettings();
+    const stuckBefore = new Date(nowFrom(settings).getTime() - settings.stuckAfterHours * 60 * 60 * 1000);
+    const student = { select: { id: true, name: true } };
+    return {
+      failedSends: await db.message.findMany({
+        where: { status: "FAILED" },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+        include: { student },
+      }),
+      invalidContacts: await db.student.findMany({
+        where: { OR: [{ phoneInvalid: true }, { emailInvalid: true }] },
+        orderBy: { createdAt: "desc" },
+      }),
+      openTasks: await db.croTask.findMany({
+        where: { status: "OPEN" },
+        orderBy: { createdAt: "desc" },
+        include: { student, cro: true },
+      }),
+      stuck: await db.student.findMany({
+        where: { stage: { not: "ACTIVE" }, stageEnteredAt: { lt: stuckBefore } },
+        orderBy: { stageEnteredAt: "asc" },
+        include: { cro: true },
+      }),
+      stuckAfterHours: settings.stuckAfterHours,
+    };
+  }),
+
+  // ---- Config ----
+
+  settings: adminProcedure.query(async () => {
+    // clockOffsetMs is left out: it is a BigInt and belongs to the clock bar, not this form.
+    const s = await getSettings();
+    return {
+      reminderIntervalMinutes: s.reminderIntervalMinutes,
+      maxReminders: s.maxReminders,
+      windowStart: s.windowStart,
+      windowEnd: s.windowEnd,
+      sendMaxAttempts: s.sendMaxAttempts,
+      stuckAfterHours: s.stuckAfterHours,
+    };
+  }),
+
+  // Settings are read fresh by every job and send, so a change applies with no restart.
+  updateSettings: adminProcedure
+    .input(
+      z
+        .object({
+          reminderIntervalMinutes: z.number().int().min(1).max(7 * 24 * 60),
+          maxReminders: z.number().int().min(0).max(50),
+          windowStart: z.string().regex(HHMM),
+          windowEnd: z.string().regex(HHMM),
+          sendMaxAttempts: z.number().int().min(1).max(10),
+          stuckAfterHours: z.number().int().min(1).max(24 * 30),
+        })
+        .refine((s) => s.windowStart < s.windowEnd, { message: "Quiet hours: start must be before end" }),
+    )
+    .mutation(async ({ input }) => {
+      await db.settings.update({ where: { id: 1 }, data: input });
+      return { ok: true };
+    }),
+
+  templates: adminProcedure.query(() => db.template.findMany({ orderBy: { key: "asc" } })),
+
+  updateTemplate: adminProcedure
+    .input(z.object({ key: z.string(), subject: z.string().nullable(), body: z.string().min(1) }))
+    .mutation(async ({ input }) => {
+      await db.template.update({
+        where: { key: input.key },
+        data: { subject: input.subject || null, body: input.body },
+      });
+      return { ok: true };
+    }),
+
+  tree: adminProcedure.query(() =>
+    db.questionTree.findFirst({ where: { status: "PUBLISHED" }, orderBy: { version: "desc" } }),
+  ),
+
+  validateTree: adminProcedure
+    .input(z.object({ definition: z.unknown() }))
+    .mutation(({ input }) => ({ errors: validateTree(input.definition) })),
+
+  // Publishing creates a new version and archives the old one. Students already
+  // onboarding keep the version pinned at their first login.
+  publishTree: adminProcedure.input(z.object({ definition: z.unknown() })).mutation(async ({ input }) => {
+    const errors = validateTree(input.definition);
+    if (errors.length > 0) {
+      throw new TRPCError({ code: "BAD_REQUEST", message: `Cannot publish: ${errors.join(" ")}` });
+    }
+    return db.$transaction(async (tx) => {
+      const latest = await tx.questionTree.findFirst({ orderBy: { version: "desc" } });
+      await tx.questionTree.updateMany({ where: { status: "PUBLISHED" }, data: { status: "ARCHIVED" } });
+      const tree = await tx.questionTree.create({
+        data: {
+          version: (latest?.version ?? 0) + 1,
+          status: "PUBLISHED",
+          definition: input.definition as Prisma.InputJsonValue,
+          publishedAt: await now(tx),
+        },
+      });
+      return { version: tree.version };
+    });
+  }),
 });

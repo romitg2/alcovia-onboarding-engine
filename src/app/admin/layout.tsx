@@ -8,7 +8,9 @@ import { trpc } from "@/lib/trpc";
 
 const NAV = [
   { href: "/admin", label: "Pipeline" },
+  { href: "/admin/attention", label: "Needs attention" },
   { href: "/admin/outbox", label: "Outbox" },
+  { href: "/admin/config", label: "Config" },
   { href: "/admin/simulate", label: "Simulate" },
 ];
 

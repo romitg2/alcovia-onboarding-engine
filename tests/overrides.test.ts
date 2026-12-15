@@ -1,0 +1,208 @@
+import { beforeEach, expect, test } from "vitest";
+import { db } from "@/server/db";
+import { runDueJobs } from "@/server/engine/runDueJobs";
+import { tick } from "@/server/engine/tick";
+import { SEED_TREE } from "@/server/seed";
+import {
+  adminCaller,
+  enterStudent,
+  HOUR,
+  ist,
+  publicCaller,
+  resetDb,
+  setNow,
+  studentInOnboarding,
+  tokenFor,
+} from "./helpers";
+
+const start = ist("2026-12-15 10:00");
+
+beforeEach(async () => {
+  await resetDb();
+  await setNow(start);
+});
+
+const admin = () => adminCaller().admin;
+
+test("pause stops sends, resume sends the due message once", async () => {
+  const student = await enterStudent();
+  await tick();
+  expect(await db.message.count()).toBe(3);
+
+  await admin().setPaused({ studentId: student.id, paused: true });
+  // The reminder comes due while paused: nothing is scheduled or sent.
+  await setNow(new Date(start.getTime() + 5 * HOUR));
+  await tick();
+  await tick();
+  expect(await db.message.count()).toBe(3);
+  expect(await db.job.count({ where: { status: "PENDING", sequence: 1 } })).toBe(1);
+
+  // Resume: the waiting reminder goes out, exactly once.
+  await admin().setPaused({ studentId: student.id, paused: false });
+  await tick();
+  const reminders = await db.message.findMany({ where: { templateKey: "PARENT_FORM_REMINDER" } });
+  expect(reminders).toHaveLength(2); // WhatsApp + email
+  expect(reminders.every((m) => m.status === "SENT")).toBe(true);
+  expect(await db.message.count()).toBe(6);
+
+  const events = await db.event.findMany({ where: { type: { startsWith: "ADMIN_" } }, orderBy: { createdAt: "asc" } });
+  expect(events.map((e) => e.type)).toEqual(["ADMIN_PAUSED", "ADMIN_RESUMED"]);
+});
+
+test("a message already queued when the student is paused waits too", async () => {
+  const student = await enterStudent();
+  await runDueJobs(); // queued, not sent
+  await db.student.update({ where: { id: student.id }, data: { paused: true } });
+  await tick();
+  expect(await db.message.count({ where: { status: "QUEUED" } })).toBe(3);
+  await admin().setPaused({ studentId: student.id, paused: false });
+  expect(await db.message.count({ where: { status: "SENT" } })).toBe(3);
+});
+
+test("resend with the same requestId twice queues one set and leaves the job schedule unchanged", async () => {
+  const student = await enterStudent();
+  await tick();
+  const jobsBefore = await db.job.findMany({ orderBy: { sequence: "asc" } });
+
+  const input = { studentId: student.id, requestId: "req_resend_1" };
+  const [first, second] = await Promise.all([admin().resend(input), admin().resend(input)]);
+  expect([first.duplicate, second.duplicate].sort()).toEqual([false, true]);
+
+  const manual = await db.message.findMany({ where: { manual: true }, orderBy: { channel: "asc" } });
+  expect(manual.map((m) => [m.recipient, m.channel, m.templateKey, m.status])).toEqual([
+    ["PARENT", "WHATSAPP", "PARENT_FORM_LINK", "SENT"],
+    ["PARENT", "EMAIL", "PARENT_FORM_LINK", "SENT"],
+  ]);
+  const event = await db.event.findFirstOrThrow({ where: { type: "ADMIN_RESEND" } });
+  expect(manual.map((m) => m.dedupeKey).sort()).toEqual([
+    `manual:${event.id}:PARENT:EMAIL`,
+    `manual:${event.id}:PARENT:WHATSAPP`,
+  ]);
+  expect(await db.job.findMany({ orderBy: { sequence: "asc" } })).toEqual(jobsBefore);
+
+  // A new requestId is a new resend.
+  await admin().resend({ studentId: student.id, requestId: "req_resend_2" });
+  expect(await db.message.count({ where: { manual: true } })).toBe(4);
+});
+
+test("a resend goes out even when the student is paused, and extends an expired link", async () => {
+  const student = await enterStudent();
+  await tick();
+  const token = await tokenFor(student.id, "PARENT_FORM");
+  await admin().setPaused({ studentId: student.id, paused: true });
+  await setNow(new Date(start.getTime() + 8 * 24 * HOUR));
+  expect((await publicCaller().parentForm.get({ token })).status).toBe("EXPIRED");
+
+  await admin().resend({ studentId: student.id, requestId: "req_1" });
+  expect(await db.message.count({ where: { manual: true, status: "SENT" } })).toBe(2);
+  // Same URL as before, valid again.
+  expect((await publicCaller().parentForm.get({ token })).status).toBe("OPEN");
+});
+
+test("a changed interval applies to the next job scheduled", async () => {
+  await admin().updateSettings({
+    reminderIntervalMinutes: 120,
+    maxReminders: 6,
+    windowStart: "08:00",
+    windowEnd: "20:00",
+    sendMaxAttempts: 3,
+    stuckAfterHours: 24,
+  });
+  await enterStudent();
+  await tick();
+  const [first, next] = await db.job.findMany({ orderBy: { sequence: "asc" } });
+  expect(next.dueAt.getTime() - first.ranAt!.getTime()).toBe(2 * HOUR);
+
+  await expect(
+    admin().updateSettings({
+      reminderIntervalMinutes: 120,
+      maxReminders: 6,
+      windowStart: "20:00",
+      windowEnd: "08:00",
+      sendMaxAttempts: 3,
+      stuckAfterHours: 24,
+    }),
+  ).rejects.toThrow();
+});
+
+test("an edited template is used by the next message", async () => {
+  await admin().updateTemplate({ key: "PARENT_FORM_LINK", subject: null, body: "Namaste {{parentName}}: {{link}}" });
+  await enterStudent();
+  await tick();
+  const message = await db.message.findFirstOrThrow({ where: { templateKey: "PARENT_FORM_LINK", channel: "EMAIL" } });
+  expect(message.body).toMatch(/^Namaste Anita Shah: http/);
+});
+
+test("an invalid tree cannot be published", async () => {
+  const bad = {
+    questions: [
+      { id: "a", text: "A?", options: ["yes"], showIf: { all: [{ q: "b", op: "eq", value: "yes" }] } },
+      { id: "b", text: "B?", options: ["yes"] },
+    ],
+    content: [],
+  };
+  expect((await admin().validateTree({ definition: bad })).errors).toHaveLength(1);
+  await expect(admin().publishTree({ definition: bad })).rejects.toThrow("Cannot publish");
+  expect(await db.questionTree.count()).toBe(1);
+  expect((await db.questionTree.findFirstOrThrow()).status).toBe("PUBLISHED");
+});
+
+test("a student mid-onboarding keeps the old tree after a publish, a new student gets the new one", async () => {
+  const { student, token } = await studentInOnboarding("pay_1");
+  await publicCaller().studentApp.answer({ token, questionId: "grade", value: "10" });
+
+  // Publish a tree with a different first question.
+  const edited = {
+    questions: [{ id: "city", text: "Which city do you live in?", options: ["Delhi", "Mumbai"] }, ...SEED_TREE.questions],
+    content: SEED_TREE.content,
+  };
+  expect(await admin().publishTree({ definition: edited })).toEqual({ version: 2 });
+  const trees = await db.questionTree.findMany({ orderBy: { version: "asc" } });
+  expect(trees.map((t) => t.status)).toEqual(["ARCHIVED", "PUBLISHED"]);
+
+  // The first student carries on with the old tree.
+  expect((await db.student.findUniqueOrThrow({ where: { id: student.id } })).treeId).toBe(trees[0].id);
+  expect((await publicCaller().studentApp.get({ token })).question?.id).toBe("exam_prep");
+
+  // A new student sees the new tree, with no deploy.
+  const later = await studentInOnboarding("pay_2", { studentName: "Kabir Rao" });
+  expect((await publicCaller().studentApp.get({ token: later.token })).question?.id).toBe("city");
+});
+
+test("reassign moves the student and the open task to the other CRO", async () => {
+  const student = await enterStudent();
+  await db.job.updateMany({ data: { sequence: 7 } });
+  await tick();
+  await admin().reassign({ studentId: student.id, croId: "cro_rahul" });
+  expect((await db.student.findFirstOrThrow()).croId).toBe("cro_rahul");
+  expect((await db.croTask.findFirstOrThrow()).croId).toBe("cro_rahul");
+});
+
+test("needs attention returns failed sends, invalid contacts, open tasks and stuck students", async () => {
+  const invalid = await enterStudent("pay_1", { studentName: "Invalid Phone", parentPhone: "+919800000000" });
+  const bounced = await enterStudent("pay_2", { studentName: "Bounced Mail", parentEmail: "bounce@example.com" });
+  const escalated = await enterStudent("pay_3", { studentName: "Needs Call" });
+  await db.job.updateMany({ where: { studentId: escalated.id }, data: { sequence: 7 } });
+  await tick();
+
+  let attention = await admin().attention();
+  expect(attention.failedSends.map((m) => [m.student.name, m.channel, m.lastError]).sort()).toEqual([
+    ["Bounced Mail", "EMAIL", "bounced"],
+    ["Invalid Phone", "WHATSAPP", "invalid number"],
+  ]);
+  expect(attention.invalidContacts.map((s) => s.id).sort()).toEqual([invalid.id, bounced.id].sort());
+  expect(attention.openTasks.map((t) => [t.student.name, t.kind])).toEqual([["Needs Call", "CALL_PARENT"]]);
+  expect(attention.stuck).toEqual([]);
+
+  // A day later, everyone still waiting counts as stuck.
+  await setNow(new Date(start.getTime() + 25 * HOUR));
+  attention = await admin().attention();
+  expect(attention.stuck).toHaveLength(3);
+
+  // The pipeline shows the same facts as badges.
+  const rows = await admin().students({});
+  const row = (id: string) => rows.find((r) => r.id === id)!;
+  expect(row(escalated.id).escalated).toBe(true);
+  expect(row(invalid.id).failedSends).toBe(1);
+  expect(row(invalid.id).escalated).toBe(false);
+});
