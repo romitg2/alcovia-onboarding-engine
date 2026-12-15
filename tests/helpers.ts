@@ -1,4 +1,5 @@
 import { db } from "@/server/db";
+import { applyEvent, type EntryEvent, type EntryPayload } from "@/server/engine/applyEvent";
 import { seed } from "@/server/seed";
 
 // Empty every table, then put back the seed rows (settings, CROs, templates, tree).
@@ -20,4 +21,28 @@ export async function setNow(date: Date) {
 // An IST wall-clock time as a Date, e.g. ist("2026-12-15 18:00").
 export function ist(text: string): Date {
   return new Date(text.replace(" ", "T") + ":00+05:30");
+}
+
+export const HOUR = 60 * 60 * 1000;
+
+// A payment event with sensible defaults. Override any field per test.
+export function payment(id: string, overrides: Partial<EntryPayload> = {}): EntryEvent {
+  return {
+    type: "PAYMENT_SUCCEEDED",
+    idempotencyKey: `razorpay:${id}`,
+    payload: {
+      studentName: "Meera Shah",
+      parentName: "Anita Shah",
+      parentPhone: "+919812345678",
+      parentEmail: "anita@example.com",
+      ...overrides,
+    },
+  };
+}
+
+// Enter one student through the real entry path and return the row.
+export async function enterStudent(id = "pay_1", overrides: Partial<EntryPayload> = {}) {
+  const result = await applyEvent(payment(id, overrides));
+  if (result.duplicate) throw new Error("duplicate entry in test setup");
+  return db.student.findUniqueOrThrow({ where: { id: result.studentId } });
 }
