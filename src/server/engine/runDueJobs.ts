@@ -60,7 +60,7 @@ async function runOneJob(): Promise<boolean> {
 
     // Step 4: every reminder was ignored. Stop texting and hand over to a human.
     if (job.sequence > settings.maxReminders) {
-      await escalate(tx, job, student, at, settings);
+      await escalate(tx, job, student, at, settings, "IGNORED");
       await tx.job.update({ where: { id: job.id }, data: { status: "DONE", ranAt: at } });
       return true;
     }
@@ -68,6 +68,13 @@ async function runOneJob(): Promise<boolean> {
     // Step 5: queue this round's messages and schedule the next reminder.
     const keyPrefix = `${student.id}:${job.stage}:${job.sequence}`;
     const plan = planMessages(student, job.stage, job.sequence);
+
+    // Smart escalation: if no contact for the parent works (number invalid AND email bounced),
+    // more reminders cannot help. Raise the CRO task now instead of after two silent days.
+    // The schedule carries on, so reminders flow again as soon as an admin fixes a contact.
+    if (!plan.some((p) => p.recipient === "PARENT")) {
+      await escalate(tx, job, student, at, settings, "UNREACHABLE");
+    }
     const messages = await buildMessages(tx, {
       student,
       stage: job.stage,
@@ -99,8 +106,18 @@ async function runOneJob(): Promise<boolean> {
   });
 }
 
-// Create a "call the parent" task for the CRO, with enough context to make the call.
-async function escalate(tx: Db, job: Job, student: Student & { cro: Cro }, at: Date, settings: Settings) {
+// Create a task for the CRO, with enough context to act on it.
+//   IGNORED: every reminder went unanswered. Also emails the CRO.
+//   UNREACHABLE: no working contact for the parent. The task alone is enough: the CRO
+//   already gets this round's reminder email, and the task shows in Needs attention.
+async function escalate(
+  tx: Db,
+  job: Job,
+  student: Student & { cro: Cro },
+  at: Date,
+  settings: Settings,
+  reason: "IGNORED" | "UNREACHABLE",
+) {
   const kind = job.stage === "AWAITING_PARENT_FORM" ? "CALL_PARENT" : "CALL_ABOUT_APP";
   const sent = await tx.message.findMany({
     where: { studentId: student.id, stage: job.stage, recipient: { not: "CRO" } },
@@ -110,10 +127,13 @@ async function escalate(tx: Db, job: Job, student: Student & { cro: Cro }, at: D
   const since = DateTime.fromJSDate(student.stageEnteredAt, { zone: settings.timezone }).toFormat(
     "d LLL, h:mm a",
   );
+  const parent = `Parent: ${student.parentName}, ${student.parentPhone}, ${student.parentEmail}.`;
   const context =
-    `${sent.length} messages (1 first message + ${settings.maxReminders} reminders) went out on ${channels} ` +
-    `since ${since} with no response. ${failed} failed to send. ` +
-    `Parent: ${student.parentName}, ${student.parentPhone}, ${student.parentEmail}.`;
+    reason === "UNREACHABLE"
+      ? `No working contact for the parent: the phone number is invalid and the email bounced, so reminders ` +
+        `cannot reach them. Find the right details and update them on the student page. ${parent}`
+      : `${sent.length} messages (1 first message + ${settings.maxReminders} reminders) went out on ${channels} ` +
+        `since ${since} with no response. ${failed} failed to send. ${parent}`;
 
   await tx.croTask.createMany({
     data: [
@@ -128,6 +148,7 @@ async function escalate(tx: Db, job: Job, student: Student & { cro: Cro }, at: D
     ],
     skipDuplicates: true,
   });
+  if (reason === "UNREACHABLE") return;
 
   const messages = await buildMessages(tx, {
     student,

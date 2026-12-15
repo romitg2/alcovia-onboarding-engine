@@ -265,3 +265,13 @@ test("templates say what they are for, insert variables with a click, and refuse
     "Hi {{studentName}}, please log in: {{link}}",
   );
 });
+
+test("the metrics page shows the health numbers, and duplicate sends are zero", async ({ page }) => {
+  await page.goto("/admin/metrics");
+  await expect(page.getByText("Zero-touch", { exact: true })).toBeVisible();
+  await expect(page.getByText("Payment to form submitted")).toBeVisible();
+  await expect(page.getByText("Escalated to a CRO call").first()).toBeVisible();
+  const duplicates = page.locator("div.rounded-lg").filter({ hasText: "Duplicate sends" }).last();
+  await expect(duplicates).toContainText("0");
+  await expect(duplicates).toContainText("Must be zero, always");
+});

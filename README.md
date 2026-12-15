@@ -26,11 +26,16 @@ Fire a payment from **Simulate**, then move time with the clock bar. Links for t
 ## Assumptions (full list: [docs/ASSUMPTIONS.md](docs/ASSUMPTIONS.md))
 
 - **Escalation:** 6 reminders, about two days. Six ignored messages means text is not working, so we stop messaging the parent and give the CRO a "call the parent" task with context. The stage does not change.
+- **Unreachable parent:** if the phone is invalid and the email bounced, the CRO task is raised at the next reminder instead of after two silent days.
 - **Quiet hours** (8 AM to 8 PM IST) apply to every message, including the first one after a late-night payment.
 - **Install detection:** the student's first successful login. A sideloaded APK gives no install signal.
 - **Question engine:** rules only. A question can depend only on earlier answers, so a contradiction is impossible by construction. An LLM would only summarise answers for the CRO or draft templates.
 - **Razorpay:** a `payment.captured` webhook with the student and parent details in `notes`.
 - **Parked:** a trial followed by a payment creates two students today.
+
+## Metrics
+
+The **Metrics** page computes them live: time from payment to form and from form to first login (median, p90), zero-touch share (reached Active with no admin override), reminders needed per stage, escalation rate and conversions after the CRO call, failure and fallback rate per channel, and duplicate sends, which must be zero.
 
 ## Left out of v1
 
