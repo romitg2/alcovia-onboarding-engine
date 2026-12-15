@@ -21,6 +21,19 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   const me = trpc.admin.me.useQuery();
   const logout = trpc.admin.logout.useMutation({ onSuccess: () => router.replace("/admin/login") });
   const loggedOut = me.data?.isAdmin === false;
+  // How many things are waiting for a human, shown next to "Needs attention".
+  const attention = trpc.admin.attention.useQuery(undefined, {
+    enabled: me.data?.isAdmin === true,
+    refetchInterval: 10000,
+  });
+  const waiting = attention.data
+    ? attention.data.failedSends.length +
+      attention.data.invalidContacts.length +
+      attention.data.openTasks.length +
+      attention.data.stuck.length
+    : 0;
+  // "/admin" is active only on the pipeline itself. Other items also match their sub-pages.
+  const isActive = (href: string) => (href === "/admin" ? pathname === href : pathname.startsWith(href));
 
   // The server rejects every admin call without the cookie. This only sends the browser to the form.
   useEffect(() => {
@@ -32,11 +45,18 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
 
   return (
     <div>
-      <nav className="flex items-center gap-5 border-b px-6 py-3 text-sm">
-        <strong>Alcovia onboarding</strong>
+      <nav className="flex items-center gap-2 border-b px-6 py-3 text-sm">
+        <strong className="mr-3">Alcovia onboarding</strong>
         {NAV.map((item) => (
-          <Link key={item.href} href={item.href} className={pathname === item.href ? "font-semibold underline" : ""}>
+          <Link
+            key={item.href}
+            href={item.href}
+            className={`rounded-md px-2 py-1 ${isActive(item.href) ? "bg-muted font-semibold" : "text-muted-foreground hover:text-foreground"}`}
+          >
             {item.label}
+            {item.href === "/admin/attention" && waiting > 0 && (
+              <span className="ml-1.5 rounded-full bg-destructive px-1.5 py-0.5 text-xs text-white">{waiting}</span>
+            )}
           </Link>
         ))}
         <button className="ml-auto text-muted-foreground" onClick={() => logout.mutate()}>
@@ -44,7 +64,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </button>
       </nav>
       <ClockBar />
-      <main className="p-6">{children}</main>
+      <main className="mx-auto max-w-7xl p-6">{children}</main>
     </div>
   );
 }

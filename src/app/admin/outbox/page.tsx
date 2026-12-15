@@ -10,6 +10,7 @@ export default function OutboxPage() {
       <h1 className="text-xl font-semibold">Outbox</h1>
       <p className="text-sm text-muted-foreground">
         Every message across all students, newest first. Providers are mocked, so this is what would have been sent.
+        Click a row to read the full message.
       </p>
       <MessageTable messages={outbox.data ?? []} />
     </div>

@@ -8,32 +8,40 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatDuration, formatTime, STAGE_NAMES } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 
-type StageFilter = "" | "AWAITING_PARENT_FORM" | "AWAITING_FIRST_LOGIN" | "ONBOARDING_QUESTIONS" | "ACTIVE";
-
 export default function PipelinePage() {
-  const [stage, setStage] = useState<StageFilter>("");
-  const students = trpc.admin.students.useQuery({ stage: stage || undefined }, { refetchInterval: 5000 });
+  // "" means all stages. Filtering happens in the browser so the counts stay visible.
+  const [stage, setStage] = useState("");
+  const students = trpc.admin.students.useQuery({}, { refetchInterval: 5000 });
   const clock = trpc.admin.clock.useQuery();
+  const all = students.data ?? [];
+  const shown = stage ? all.filter((s) => s.stage === stage) : all;
+
+  const tile = (value: string, label: string, count: number) => (
+    <button
+      key={value}
+      onClick={() => setStage(value)}
+      className={`rounded-lg border px-4 py-3 text-left ${stage === value ? "border-foreground bg-muted" : "hover:bg-muted/50"}`}
+    >
+      <div className="text-2xl font-semibold">{count}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+    </button>
+  );
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-start gap-3">
+    <div className="space-y-5">
+      <div className="flex items-center">
         <h1 className="text-xl font-semibold">Pipeline</h1>
-        <select
-          className="rounded-md border px-2 py-1 text-sm"
-          value={stage}
-          onChange={(e) => setStage(e.target.value as StageFilter)}
-        >
-          <option value="">All stages</option>
-          {Object.entries(STAGE_NAMES).map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
         <div className="ml-auto">
           <GrantTrial />
         </div>
+      </div>
+
+      {/* One tile per stage: how many students are there right now. Click to filter. */}
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        {tile("", "All students", all.length)}
+        {Object.entries(STAGE_NAMES).map(([value, label]) =>
+          tile(value, label, all.filter((s) => s.stage === value).length),
+        )}
       </div>
 
       <Table>
@@ -48,7 +56,7 @@ export default function PipelinePage() {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {students.data?.map((s) => (
+          {shown.map((s) => (
             <TableRow key={s.id}>
               <TableCell>
                 <Link href={`/admin/students/${s.id}`} className="font-medium underline">
@@ -58,7 +66,9 @@ export default function PipelinePage() {
                   {s.parentName} · {s.source === "TRIAL" ? "Trial" : "Paid"}
                 </div>
               </TableCell>
-              <TableCell>{STAGE_NAMES[s.stage]}</TableCell>
+              <TableCell>
+                <Badge variant={s.stage === "ACTIVE" ? "default" : "secondary"}>{STAGE_NAMES[s.stage]}</Badge>
+              </TableCell>
               <TableCell>{clock.data ? formatDuration(s.stageEnteredAt, clock.data.now) : "-"}</TableCell>
               <TableCell>{s.croName}</TableCell>
               <TableCell>{formatTime(s.nextDueAt)}</TableCell>
@@ -71,9 +81,11 @@ export default function PipelinePage() {
           ))}
         </TableBody>
       </Table>
-      {students.data?.length === 0 && (
+      {students.data && shown.length === 0 && (
         <p className="text-sm text-muted-foreground">
-          No students yet. Grant a trial here, or fire a payment webhook from the Simulate page.
+          {stage
+            ? "No students in this stage."
+            : "No students yet. Grant a trial here, or fire a payment webhook from the Simulate page."}
         </p>
       )}
     </div>

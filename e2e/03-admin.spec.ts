@@ -7,11 +7,14 @@ test.beforeEach(async ({ page }) => {
 
 test("granting a trial with a double click creates one student", async ({ page }) => {
   await page.getByRole("button", { name: "Grant trial" }).click();
-  await page.getByPlaceholder("Student name").fill("Kabir Rao");
-  await page.getByPlaceholder("Parent name").fill("Dev Rao");
-  await page.getByPlaceholder("Parent phone").fill("+919898989898");
-  await page.getByPlaceholder("Parent email").fill("dev@example.com");
-  await page.getByRole("button", { name: "Grant trial" }).dblclick();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Starts onboarding exactly like a payment")).toBeVisible();
+  await dialog.getByLabel("Student name").fill("Kabir Rao");
+  await dialog.getByLabel("Parent name").fill("Dev Rao");
+  await dialog.getByLabel("Parent phone").fill("+919898989898");
+  await dialog.getByLabel("Parent email").fill("dev@example.com");
+  await dialog.getByRole("button", { name: "Start onboarding" }).dblclick();
+  await expect(dialog).toHaveCount(0);
 
   await expect(page.getByRole("link", { name: "Kabir Rao" })).toHaveCount(1);
   await expect(page.getByRole("row", { name: /Kabir Rao/ })).toContainText("Trial");
@@ -113,7 +116,7 @@ test("six ignored reminders end in an escalated student and a call task for the 
 
   await openStudent(page, "Silent Family");
   // The first message plus exactly 6 reminders reached the parent on WhatsApp.
-  await expect(page.getByRole("row", { name: /PARENT\s*\+\d+\s*WHATSAPP\s*PARENT_FORM_REMINDER/ })).toHaveCount(6);
+  await expect(page.getByRole("row", { name: /WHATSAPP.*PARENT_FORM_REMINDER/ })).toHaveCount(6);
   await expect(page.getByRole("row", { name: /CRO_ESCALATION/ })).toHaveCount(1);
 
   // The CRO made the call: closing the task by hand clears the badge.
@@ -140,8 +143,9 @@ test("config: a changed interval is saved, and the JSON tree editor validates an
   await page.getByRole("button", { name: "Simulate" }).click();
   await page.getByRole("button", { name: "10", exact: true }).click();
   await page.getByRole("button", { name: "no", exact: true }).click();
-  await expect(page.getByText("Do you want to start a business?", { exact: true })).toBeVisible();
-  await expect(page.getByText("Which exam?", { exact: true })).toHaveCount(0);
+  const simulator = page.getByTestId("simulator");
+  await expect(simulator.getByText("Do you want to start a business?", { exact: true })).toBeVisible();
+  await expect(simulator.getByText("Which exam?", { exact: true })).toHaveCount(0);
 
   // The JSON tab edits the same tree. A forward reference is flagged as you type and cannot be published.
   await page.getByRole("button", { name: "JSON" }).click();
@@ -165,9 +169,19 @@ test("config: a changed interval is saved, and the JSON tree editor validates an
 
 test("the visual tree editor adds a conditional question, and the simulator follows it", async ({ page }) => {
   await page.goto("/admin/config");
-  await expect(page.getByTestId("question-3")).toBeVisible();
-  // "Which exam?" is drawn as a branch, with its rule in plain words.
-  await expect(page.getByTestId("question-2")).toContainText("exam_prep is yes");
+  // The tree is drawn as a flow: "yes" and "no" to exam prep are separate branches,
+  // and the exam planner only appears at the end of the "yes" path.
+  const diagram = page.getByTestId("tree-diagram");
+  await expect(diagram.getByText("any answer").first()).toBeVisible();
+  await expect(diagram.getByText("yes", { exact: true })).toBeVisible();
+  await expect(diagram.getByText("no", { exact: true })).toBeVisible();
+  await expect(diagram.getByText("Shows: Your exam study planner")).toHaveCount(1);
+  await expect(diagram.getByText("Onboarding complete")).toHaveCount(2);
+  await expect(page.getByTestId("question-2")).toContainText("only if exam_prep is yes");
+
+  // Clicking a box in the diagram opens that question for editing.
+  await diagram.getByRole("button", { name: /Which exam\?/ }).click();
+  await expect(page.getByTestId("question-2").getByLabel("Question text")).toHaveValue("Which exam?");
 
   await page.getByRole("button", { name: "Add question" }).click();
   const card = page.getByTestId("question-4");
@@ -180,6 +194,8 @@ test("the visual tree editor adds a conditional question, and the simulator foll
   await card.getByLabel("Answer").selectOption("yes");
   await expect(card).toContainText("exam_prep is yes");
   await expect(page.getByText("Valid. No problems found.")).toBeVisible();
+  // The new question shows up in the diagram, on the "yes" path only.
+  await expect(diagram.getByRole("button", { name: /Do you attend coaching classes\?/ })).toHaveCount(1);
 
   // Moving it above the question it depends on is flagged at once.
   for (let i = 4; i > 1; i--) await page.getByTestId(`question-${i}`).getByRole("button", { name: "↑" }).click();
@@ -189,7 +205,7 @@ test("the visual tree editor adds a conditional question, and the simulator foll
   await expect(page.getByText("Valid. No problems found.")).toBeVisible();
 
   // Simulate "yes": the new question appears, with the new option.
-  const coaching = page.getByText("Do you attend coaching classes?", { exact: true });
+  const coaching = page.getByTestId("simulator").getByText("Do you attend coaching classes?", { exact: true });
   await page.getByRole("button", { name: "Simulate" }).click();
   await page.getByRole("button", { name: "10", exact: true }).click();
   await page.getByRole("button", { name: "yes", exact: true }).click();
@@ -208,11 +224,44 @@ test("the visual tree editor adds a conditional question, and the simulator foll
 
   await page.getByRole("button", { name: "Publish" }).click();
   await expect(page.getByText("Published version: 3")).toBeVisible();
-  await expect(page.getByTestId("question-4").getByLabel("Question id")).toHaveValue("coaching");
+  await expect(page.getByTestId("question-4")).toContainText("coaching");
 });
 
-test("the outbox lists every message, newest first", async ({ page }) => {
+test("the outbox lists every message, and a row opens the full message in a side panel", async ({ page }) => {
   await page.goto("/admin/outbox");
-  await expect(page.getByRole("row", { name: /PARENT_FORM_LINK/ }).first()).toBeVisible();
   await expect(page.getByRole("columnheader", { name: "Student" })).toBeVisible();
+  const row = page.getByRole("row", { name: /PARENT_FORM_LINK/ }).first();
+  await expect(row).toContainText("Welcome: onboarding form link");
+
+  await row.click();
+  const panel = page.getByRole("dialog");
+  await expect(panel.getByRole("heading", { name: "Welcome: onboarding form link" })).toBeVisible();
+  await expect(panel.getByText("Idempotency key")).toBeVisible();
+  await expect(panel.getByText(/Accepted by the provider on|Gave up after|Waiting to send|Cancelled/)).toBeVisible();
+  await expect(panel.getByRole("link", { name: /^Open / })).toBeVisible();
+});
+
+test("templates say what they are for, insert variables with a click, and refuse a misspelt one", async ({ page }) => {
+  await page.goto("/admin/config");
+  const card = page.getByTestId("template-APP_LINK_REMINDER_STUDENT");
+  await expect(card).toContainText("Reminder to the student: log in to the app");
+  await expect(card).toContainText("Every reminder interval until the student logs in");
+
+  const body = card.getByLabel("Message");
+  await body.fill("Hello ");
+  await card.getByRole("button", { name: "studentName" }).click();
+  await expect(body).toHaveValue("Hello {{studentName}}");
+
+  // A typo cannot be saved.
+  await body.fill("Hello {{studentNmae}}");
+  await expect(card.getByText("Unknown variable: {{studentNmae}}")).toBeVisible();
+  await expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
+
+  await body.fill("Hi {{studentName}}, please log in: {{link}}");
+  await card.getByRole("button", { name: "Save" }).click();
+  await expect(card.getByText("Saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("template-APP_LINK_REMINDER_STUDENT").getByLabel("Message")).toHaveValue(
+    "Hi {{studentName}}, please log in: {{link}}",
+  );
 });

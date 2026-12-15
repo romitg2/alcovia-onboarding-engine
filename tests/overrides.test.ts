@@ -351,3 +351,22 @@ test("link expiry, study log check time and parent delay are configurable with n
 
   await expect(admin().updateSettings({ ...DEFAULTS, studyLogCheckTime: "5pm" })).rejects.toThrow();
 });
+
+test("a template with a misspelt or unsupported variable cannot be saved", async () => {
+  await expect(
+    admin().updateTemplate({ key: "PARENT_FORM_LINK", subject: null, body: "Hi {{parentNmae}}: {{link}}" }),
+  ).rejects.toThrow("Unknown variable: {{parentNmae}}");
+  // {{context}} only exists for the escalation email.
+  await expect(
+    admin().updateTemplate({ key: "PARENT_FORM_LINK", subject: "{{context}}", body: "Hi" }),
+  ).rejects.toThrow("Unknown variable: {{context}}");
+  expect((await db.template.findUniqueOrThrow({ where: { key: "PARENT_FORM_LINK" } })).body).toContain("welcome to Alcovia");
+});
+
+test("every seeded template is described and uses only its own variables", async () => {
+  const { TEMPLATE_INFO, unknownVariables } = await import("@/server/engine/templateInfo");
+  for (const template of await db.template.findMany()) {
+    expect(TEMPLATE_INFO[template.key], template.key).toBeDefined();
+    expect(unknownVariables(template.key, `${template.subject ?? ""} ${template.body}`), template.key).toEqual([]);
+  }
+});

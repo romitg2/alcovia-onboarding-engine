@@ -9,6 +9,8 @@ import { applyEvent } from "../engine/applyEvent";
 import { fastForward, jumpToNextDueJob } from "../engine/fastForward";
 import { closeTask, reassignCro, resendCurrentStep, setPaused, updateContact } from "../engine/overrides";
 import { validateTree } from "../engine/questions";
+import { isInsideWindow } from "../engine/quietHours";
+import { unknownVariables } from "../engine/templateInfo";
 import { tick } from "../engine/tick";
 import { signWebhook } from "../webhook";
 import { adminProcedure, publicProcedure, router } from "../trpc";
@@ -66,7 +68,15 @@ export const adminRouter = router({
       where: { status: "PENDING", dueAt: { gt: at }, student: { paused: false } },
       orderBy: { dueAt: "asc" },
     });
-    return { now: at, timezone: settings.timezone, nextDueAt: next?.dueAt ?? null };
+    return {
+      now: at,
+      timezone: settings.timezone,
+      nextDueAt: next?.dueAt ?? null,
+      // Lets the clock bar say whether messages would go out right now.
+      insideWindow: isInsideWindow(at, settings),
+      windowStart: settings.windowStart,
+      windowEnd: settings.windowEnd,
+    };
   }),
 
   fastForward: adminProcedure
@@ -127,7 +137,7 @@ export const adminRouter = router({
     db.message.findMany({
       orderBy: { createdAt: "desc" },
       take: 300,
-      include: { student: { select: { name: true } } },
+      include: { student: { select: { id: true, name: true } } },
     }),
   ),
 
@@ -276,6 +286,14 @@ export const adminRouter = router({
   updateTemplate: adminProcedure
     .input(z.object({ key: z.string(), subject: z.string().nullable(), body: z.string().min(1) }))
     .mutation(async ({ input }) => {
+      // A misspelt variable would silently render as nothing, so refuse it here.
+      const unknown = unknownVariables(input.key, `${input.subject ?? ""} ${input.body}`);
+      if (unknown.length > 0) {
+        throw new TRPCError({
+          code: "BAD_REQUEST",
+          message: `Unknown variable: ${unknown.map((name) => `{{${name}}}`).join(", ")}`,
+        });
+      }
       await db.template.update({
         where: { key: input.key },
         data: { subject: input.subject || null, body: input.body },

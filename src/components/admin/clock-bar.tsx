@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatTime } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
@@ -20,6 +21,14 @@ export function ClockBar() {
         Simulated time (IST): <strong>{formatTime(clock.data?.now)}</strong>
       </span>
       <span className="text-muted-foreground">Next job due: {formatTime(clock.data?.nextDueAt)}</span>
+      {clock.data &&
+        (clock.data.insideWindow ? (
+          <Badge variant="outline">
+            Send window open ({clock.data.windowStart} to {clock.data.windowEnd})
+          </Badge>
+        ) : (
+          <Badge variant="destructive">Quiet hours: messages are held until {clock.data.windowStart}</Badge>
+        ))}
       <span className="ml-auto flex gap-2">
         <Button size="sm" variant="outline" disabled={busy} onClick={() => fastForward.mutate({ hours: 1 })}>
           +1 hour
