@@ -133,6 +133,10 @@ test("config: a changed interval is saved, and the tree editor validates, simula
   await expect(page.getByText("Saved. Applies to the next job.")).toBeVisible();
   await page.reload();
   await expect(page.getByLabel("Reminder interval (minutes)")).toHaveValue("120");
+  // Stage 6 and link expiry are configurable from the same form.
+  await expect(page.getByLabel("Daily study log check (IST)")).toHaveValue("17:00");
+  await expect(page.getByLabel("Then tell the parent after (minutes)")).toHaveValue("120");
+  await expect(page.getByLabel("Parent form link expires after (days)")).toHaveValue("7");
 
   // The simulator walks the tree like a student would.
   await page.getByRole("button", { name: "Simulate" }).click();
