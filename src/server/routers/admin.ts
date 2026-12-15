@@ -13,6 +13,7 @@ import { isInsideWindow } from "../engine/quietHours";
 import { unknownVariables } from "../engine/templateInfo";
 import { tick } from "../engine/tick";
 import { computeMetrics } from "../metrics";
+import { loadOutbox } from "../outbox";
 import { signWebhook } from "../webhook";
 import { adminProcedure, publicProcedure, router } from "../trpc";
 
@@ -149,25 +150,8 @@ export const adminRouter = router({
     return { student, cros: await db.cro.findMany({ orderBy: { name: "asc" } }) };
   }),
 
-  // Every message across all students, newest first: "what would have been sent".
-  outbox: adminProcedure.query(() =>
-    db.message.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 300,
-      include: { student: { select: { id: true, name: true } } },
-    }),
-  ),
-
-  // What is scheduled but not created yet: reminders and checks that are not due.
-  // A message only exists (and shows in the outbox) once its job has run.
-  upcoming: adminProcedure.query(() =>
-    db.job.findMany({
-      where: { status: "PENDING" },
-      orderBy: { dueAt: "asc" },
-      take: 100,
-      include: { student: { select: { id: true, name: true, paused: true } } },
-    }),
-  ),
+  // Every message across all students, plus what is scheduled next: "what would have been sent".
+  outbox: adminProcedure.query(() => loadOutbox()),
 
   // One block per CRO: their load, their open tasks, their students.
   cros: adminProcedure.query(() =>

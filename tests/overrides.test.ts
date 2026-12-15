@@ -370,3 +370,36 @@ test("every seeded template is described and uses only its own variables", async
     expect(unknownVariables(template.key, `${template.subject ?? ""} ${template.body}`), template.key).toEqual([]);
   }
 });
+
+test("the outbox shows the next reminder as SCHEDULED rows, built from the same plan the scheduler uses", async () => {
+  const student = await enterStudent();
+  await tick();
+  const outbox = await admin().outbox();
+
+  const scheduled = outbox.filter((m) => m.status === "SCHEDULED");
+  expect(scheduled.map((m) => [m.recipient, m.channel, m.templateKey]).sort()).toEqual([
+    ["CRO", "EMAIL", "CRO_REMINDER"],
+    ["PARENT", "EMAIL", "PARENT_FORM_REMINDER"],
+    ["PARENT", "WHATSAPP", "PARENT_FORM_REMINDER"],
+  ]);
+  const job = await db.job.findFirstOrThrow({ where: { status: "PENDING" } });
+  expect(scheduled.every((m) => m.nextAttemptAt.getTime() === job.dueAt.getTime())).toBe(true);
+  // The preview carries the exact key the real message will get, and writes nothing.
+  expect(scheduled.map((m) => m.dedupeKey)).toContain(`${student.id}:AWAITING_PARENT_FORM:1:PARENT:WHATSAPP`);
+  expect(outbox.filter((m) => m.status === "SENT")).toHaveLength(3);
+  expect(await db.message.count()).toBe(3);
+
+  // When the reminder comes due, the scheduled rows become real ones and the next round is previewed.
+  await setNow(new Date(start.getTime() + 4 * HOUR + 60 * 1000));
+  await tick();
+  const later = await admin().outbox();
+  expect(later.filter((m) => m.status === "SENT")).toHaveLength(6);
+  expect(later.filter((m) => m.status === "SCHEDULED").map((m) => m.dedupeKey)).toContain(
+    `${student.id}:AWAITING_PARENT_FORM:2:PARENT:WHATSAPP`,
+  );
+
+  // The last scheduled thing in a stage is the escalation email to the CRO.
+  await db.job.updateMany({ where: { status: "PENDING" }, data: { sequence: 7 } });
+  const last = (await admin().outbox()).filter((m) => m.status === "SCHEDULED");
+  expect(last.map((m) => [m.recipient, m.templateKey])).toEqual([["CRO", "CRO_ESCALATION"]]);
+});
