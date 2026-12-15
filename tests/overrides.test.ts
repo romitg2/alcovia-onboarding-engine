@@ -258,3 +258,65 @@ test("a contact update rejects a bad email and changes nothing", async () => {
   ).rejects.toThrow();
   expect(await db.event.count({ where: { type: "ADMIN_CONTACT_UPDATED" } })).toBe(0);
 });
+
+test("a failed send leaves Needs attention once the fallback got through", async () => {
+  const student = await enterStudent("pay_1", { parentPhone: "+919811111111" });
+  await tick();
+  await setNow(new Date(start.getTime() + 2 * 60 * 1000));
+  await tick();
+  // Two attempts failed, one retry still to come: not FAILED yet, nothing to show.
+  expect((await admin().attention()).failedSends).toHaveLength(0);
+
+  await setNow(new Date(start.getTime() + 8 * 60 * 1000));
+  await tick();
+  // WhatsApp is FAILED, but the SMS fallback was sent.
+  expect(await db.message.count({ where: { status: "FAILED" } })).toBe(1);
+  expect(await db.message.count({ where: { channel: "SMS", status: "SENT" } })).toBe(1);
+  expect((await admin().attention()).failedSends).toHaveLength(0);
+  expect((await admin().students({})).find((r) => r.id === student.id)!.failedSends).toBe(0);
+});
+
+test("a failed send leaves Needs attention after a fix and resend, or when the stage moves on", async () => {
+  const fixed = await enterStudent("pay_1", { studentName: "Fixed Later", parentPhone: "+919800000000" });
+  const moved = await enterStudent("pay_2", { studentName: "Moved On", parentEmail: "bounce@example.com" });
+  await tick();
+  expect((await admin().attention()).failedSends.map((m) => m.student.name).sort()).toEqual(["Fixed Later", "Moved On"]);
+
+  // The admin corrects the number and resends: a later WhatsApp reached the parent.
+  await admin().updateContact({
+    studentId: fixed.id,
+    parentPhone: "+919812345678",
+    parentEmail: "anita@example.com",
+    studentPhone: "",
+  });
+  await admin().resend({ studentId: fixed.id, requestId: "req_1" });
+  expect((await admin().attention()).failedSends.map((m) => m.student.name)).toEqual(["Moved On"]);
+
+  // The other parent fills the form anyway: the old stage's failure no longer matters.
+  await publicCaller().parentForm.submit({
+    token: await tokenFor(moved.id, "PARENT_FORM"),
+    grade: "9",
+    school: "KV",
+  });
+  expect((await admin().attention()).failedSends).toHaveLength(0);
+});
+
+test("closing a task by hand clears it from Needs attention and the escalated badge", async () => {
+  const student = await enterStudent();
+  await db.job.updateMany({ data: { sequence: 7 } });
+  await tick();
+  const [task] = (await admin().attention()).openTasks;
+  expect((await admin().students({}))[0].escalated).toBe(true);
+
+  await admin().closeTask({ taskId: task.id });
+  await admin().closeTask({ taskId: task.id }); // a second click changes nothing
+
+  expect((await admin().attention()).openTasks).toHaveLength(0);
+  expect((await admin().students({}))[0].escalated).toBe(false);
+  const closed = await db.croTask.findUniqueOrThrow({ where: { id: task.id } });
+  expect(closed.status).toBe("DONE");
+  expect(closed.closedAt).not.toBeNull();
+  expect(await db.event.count({ where: { type: "ADMIN_TASK_CLOSED" } })).toBe(1);
+  // The stage is untouched: closing a task is not a transition.
+  expect((await db.student.findUniqueOrThrow({ where: { id: student.id } })).stage).toBe("AWAITING_PARENT_FORM");
+});
