@@ -69,7 +69,10 @@ test("pause holds the reminder, resume sends it once, and resend queues one manu
   await expect(page.getByText("ADMIN_RESUMED")).toBeVisible();
 
   await page.getByRole("button", { name: "Resend current step" }).dblclick();
-  await expect(page.getByText("Queued 2 messages.")).toBeVisible();
+  // Either response may land last. What matters is that exactly one set was queued.
+  await expect(page.getByText(/Queued 2 messages\.|Already queued\./)).toBeVisible();
+  await expect(page.getByRole("row", { name: /manual resend/ })).toHaveCount(2);
+  await pressClock(page, "+1 hour");
   await expect(page.getByRole("row", { name: /manual resend/ })).toHaveCount(2);
 });
 
