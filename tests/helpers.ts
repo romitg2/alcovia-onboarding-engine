@@ -1,6 +1,7 @@
 import type { LinkPurpose } from "@prisma/client";
 import { db } from "@/server/db";
 import { applyEvent, type EntryEvent, type EntryPayload } from "@/server/engine/applyEvent";
+import { tick } from "@/server/engine/tick";
 import { signToken } from "@/server/links";
 import { appRouter } from "@/server/routers";
 import { seed } from "@/server/seed";
@@ -58,4 +59,18 @@ export const publicCaller = () => appRouter.createCaller({ isAdmin: false, resHe
 export async function tokenFor(studentId: string, purpose: LinkPurpose) {
   const link = await db.link.findUniqueOrThrow({ where: { studentId_purpose: { studentId, purpose } } });
   return signToken(link.id);
+}
+
+// A student who has logged in and is answering questions. Returns the app token.
+export async function studentInOnboarding(id = "pay_1", overrides: Partial<EntryPayload> = {}) {
+  const student = await enterStudent(id, overrides);
+  await tick();
+  await publicCaller().parentForm.submit({
+    token: await tokenFor(student.id, "PARENT_FORM"),
+    grade: "10",
+    school: "DPS",
+  });
+  const token = await tokenFor(student.id, "STUDENT_APP");
+  await publicCaller().studentApp.login({ token });
+  return { student, token };
 }

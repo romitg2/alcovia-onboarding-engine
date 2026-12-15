@@ -14,16 +14,19 @@ const PROBLEMS = {
 export default function StudentAppPage() {
   const { token } = useParams<{ token: string }>();
   const utils = trpc.useUtils();
+  const refresh = { onSuccess: () => utils.studentApp.invalidate() };
   const app = trpc.studentApp.get.useQuery({ token });
-  const login = trpc.studentApp.login.useMutation({ onSuccess: () => utils.studentApp.invalidate() });
+  const login = trpc.studentApp.login.useMutation(refresh);
+  const answer = trpc.studentApp.answer.useMutation(refresh);
 
   if (!app.data) return <Shell>Loading...</Shell>;
   if (app.data.status !== "OPEN") return <Shell>{PROBLEMS[app.data.status]}</Shell>;
+  const { firstName, stage, question, content } = app.data;
 
-  if (app.data.stage === "AWAITING_FIRST_LOGIN") {
+  if (stage === "AWAITING_FIRST_LOGIN") {
     return (
       <Shell>
-        <p className="mb-4">Hi {app.data.firstName}! Log in to get started.</p>
+        <p className="mb-4">Hi {firstName}! Log in to get started.</p>
         <Button onClick={() => login.mutate({ token })} disabled={login.isPending}>
           Log in
         </Button>
@@ -32,9 +35,36 @@ export default function StudentAppPage() {
     );
   }
 
+  if (stage === "ONBOARDING_QUESTIONS" && question) {
+    return (
+      <Shell>
+        <p className="mb-3 font-medium">{question.text}</p>
+        <div className="flex flex-wrap gap-2">
+          {question.options.map((option) => (
+            <Button
+              key={option}
+              variant="outline"
+              disabled={answer.isPending}
+              onClick={() => answer.mutate({ token, questionId: question.id, value: option })}
+            >
+              {option}
+            </Button>
+          ))}
+        </div>
+        {answer.error && <p className="mt-2 text-destructive">{answer.error.message}</p>}
+      </Shell>
+    );
+  }
+
   return (
     <Shell>
-      <p>Welcome, {app.data.firstName}. You are logged in.</p>
+      <p className="mb-3">You are all set, {firstName}. Here is what we picked for you:</p>
+      <ul className="list-disc pl-5">
+        {content.map((title) => (
+          <li key={title}>{title}</li>
+        ))}
+        <li>Your daily study log</li>
+      </ul>
     </Shell>
   );
 }
