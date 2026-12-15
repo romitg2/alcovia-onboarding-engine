@@ -40,3 +40,5 @@ jobs:
       - run: npx tsc --noEmit
       - run: npx vitest run
       - run: npx next build
+      - run: npx playwright install --with-deps chromium
+      - run: npx playwright test
