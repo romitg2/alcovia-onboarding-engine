@@ -17,13 +17,24 @@ export type EntryEvent = {
   payload: EntryPayload;
 };
 
-export type EngineEvent = EntryEvent;
+export type FormPayload = { studentPhone?: string; grade: string; school: string };
+
+// Stage events. Their idempotency key is always "{studentId}:{type}".
+export type StageEvent = { type: "FORM_SUBMITTED"; studentId: string; payload: FormPayload };
+
+export type EngineEvent = EntryEvent | StageEvent;
 
 export type ApplyResult =
   | { duplicate: true }
   | { duplicate: false; studentId: string; transitioned: boolean };
 
+// Each stage event is valid from exactly one stage and leads to exactly one stage.
+const TRANSITIONS: Record<StageEvent["type"], { from: Stage; to: Stage }> = {
+  FORM_SUBMITTED: { from: "AWAITING_PARENT_FORM", to: "AWAITING_FIRST_LOGIN" },
+};
+
 const DAY_MS = 24 * 60 * 60 * 1000;
+const APP_LINK_DAYS = 30;
 
 // The only function allowed to write Student.stage.
 // Everything happens in one transaction: a crash at any point rolls all of it back.
@@ -32,51 +43,106 @@ export async function applyEvent(event: EngineEvent): Promise<ApplyResult> {
     return await db.$transaction(async (tx) => {
       const settings = await getSettings(tx);
       const at = nowFrom(settings);
-
       // Step 1: the Event row is the duplicate guard. A repeat hits the unique
       // index, the insert throws, and the catch below reports a duplicate.
       const row = await tx.event.create({
         data: {
+          studentId: isEntry(event) ? null : event.studentId,
           type: event.type,
-          idempotencyKey: event.idempotencyKey,
+          idempotencyKey: isEntry(event) ? event.idempotencyKey : `${event.studentId}:${event.type}`,
           payload: event.payload,
           createdAt: at,
         },
       });
 
-      // Step 2: an entry event creates the student in the first stage.
-      const student = await tx.student.create({
-        data: {
-          name: event.payload.studentName,
-          parentName: event.payload.parentName,
-          parentPhone: event.payload.parentPhone,
-          parentEmail: event.payload.parentEmail,
-          source: event.type === "PAYMENT_SUCCEEDED" ? "PAYMENT" : "TRIAL",
-          croId: await pickCro(tx),
-          stage: "AWAITING_PARENT_FORM",
-          stageEnteredAt: at,
-          createdAt: at,
-        },
-      });
-      await tx.event.update({ where: { id: row.id }, data: { studentId: student.id } });
-
-      // Step 5: set up the new stage.
-      await tx.link.create({
-        data: {
-          studentId: student.id,
-          purpose: "PARENT_FORM",
-          expiresAt: new Date(at.getTime() + settings.linkExpiryDays * DAY_MS),
-          createdAt: at,
-        },
-      });
-      await scheduleFirstJob(tx, student.id, "AWAITING_PARENT_FORM", at, settings);
-
-      return { duplicate: false, studentId: student.id, transitioned: true };
+      if (isEntry(event)) return enter(tx, event, row.id, at, settings);
+      return transition(tx, event, at, settings);
     });
   } catch (error) {
     if (isDuplicateEvent(error)) return { duplicate: true };
     throw error;
   }
+}
+
+function isEntry(event: EngineEvent): event is EntryEvent {
+  return event.type === "PAYMENT_SUCCEEDED" || event.type === "TRIAL_GRANTED";
+}
+
+// Step 2: an entry event creates the student in the first stage.
+async function enter(tx: Db, event: EntryEvent, eventId: string, at: Date, settings: Settings): Promise<ApplyResult> {
+  const student = await tx.student.create({
+    data: {
+      name: event.payload.studentName,
+      parentName: event.payload.parentName,
+      parentPhone: event.payload.parentPhone,
+      parentEmail: event.payload.parentEmail,
+      source: event.type === "PAYMENT_SUCCEEDED" ? "PAYMENT" : "TRIAL",
+      croId: await pickCro(tx),
+      stage: "AWAITING_PARENT_FORM",
+      stageEnteredAt: at,
+      createdAt: at,
+    },
+  });
+  await tx.event.update({ where: { id: eventId }, data: { studentId: student.id } });
+
+  await tx.link.create({
+    data: {
+      studentId: student.id,
+      purpose: "PARENT_FORM",
+      expiresAt: new Date(at.getTime() + settings.linkExpiryDays * DAY_MS),
+      createdAt: at,
+    },
+  });
+  await scheduleFirstJob(tx, student.id, "AWAITING_PARENT_FORM", at, settings);
+  return { duplicate: false, studentId: student.id, transitioned: true };
+}
+
+async function transition(tx: Db, event: StageEvent, at: Date, settings: Settings): Promise<ApplyResult> {
+  const { from, to } = TRANSITIONS[event.type];
+  const studentId = event.studentId;
+
+  // Step 3: lock the student row so two events for one student run one after the other.
+  await tx.$queryRaw`SELECT id FROM "Student" WHERE id = ${studentId} FOR UPDATE`;
+  const student = await tx.student.findUniqueOrThrow({ where: { id: studentId } });
+  // Wrong stage for this event: the Event row stays for the audit trail, nothing else happens.
+  if (student.stage !== from) return { duplicate: false, studentId, transitioned: false };
+
+  // Step 4: move the stage and stop everything that belonged to the old one.
+  await tx.student.update({ where: { id: studentId }, data: { stage: to, stageEnteredAt: at } });
+  await tx.job.updateMany({ where: { studentId, status: "PENDING" }, data: { status: "CANCELLED" } });
+  await tx.message.updateMany({
+    where: { studentId, stage: from, status: "QUEUED" },
+    data: { status: "CANCELLED" },
+  });
+  // The goal was met, so any escalation task closes itself.
+  await tx.croTask.updateMany({
+    where: { studentId, status: "OPEN" },
+    data: { status: "DONE", closedAt: at },
+  });
+
+  // Step 5: set up the new stage.
+  if (event.type === "FORM_SUBMITTED") {
+    const { studentPhone, ...formData } = event.payload;
+    await tx.student.update({
+      where: { id: studentId },
+      data: { studentPhone: studentPhone || null, formData },
+    });
+    // The parent link is single-use: it is spent in the same transaction as the event.
+    await tx.link.update({
+      where: { studentId_purpose: { studentId, purpose: "PARENT_FORM" } },
+      data: { usedAt: at },
+    });
+    await tx.link.create({
+      data: {
+        studentId,
+        purpose: "STUDENT_APP",
+        expiresAt: new Date(at.getTime() + APP_LINK_DAYS * DAY_MS),
+        createdAt: at,
+      },
+    });
+    await scheduleFirstJob(tx, studentId, to, at, settings);
+  }
+  return { duplicate: false, studentId, transitioned: true };
 }
 
 // The CRO with the fewest students who are not yet active. Ties go to the lowest id.
