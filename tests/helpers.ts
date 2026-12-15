@@ -1,5 +1,6 @@
 import { db } from "@/server/db";
 import { applyEvent, type EntryEvent, type EntryPayload } from "@/server/engine/applyEvent";
+import { appRouter } from "@/server/routers";
 import { seed } from "@/server/seed";
 
 // Empty every table, then put back the seed rows (settings, CROs, templates, tree).
@@ -46,3 +47,7 @@ export async function enterStudent(id = "pay_1", overrides: Partial<EntryPayload
   if (result.duplicate) throw new Error("duplicate entry in test setup");
   return db.student.findUniqueOrThrow({ where: { id: result.studentId } });
 }
+
+// tRPC callers for tests: with and without the admin cookie.
+export const adminCaller = () => appRouter.createCaller({ isAdmin: true, resHeaders: new Headers() });
+export const publicCaller = () => appRouter.createCaller({ isAdmin: false, resHeaders: new Headers() });
