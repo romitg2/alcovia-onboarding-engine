@@ -23,9 +23,7 @@ test("a phone ending in 1111 retries on WhatsApp, fails, then falls back to SMS"
     studentName: "Fallback Kid",
     parentPhone: "+919811111111",
   });
-  // Attempt 1 failed at once. Each move of the clock lets one more retry run
-  // (they wait 1, then 5 minutes), so two moves reach the third and last attempt.
-  await pressClock(page, "+1 hour");
+  // Attempt 1 failed at once. The retries wait 1, then 5 minutes, and all happen inside this hour.
   await pressClock(page, "+1 hour");
 
   await openStudent(page, "Fallback Kid");

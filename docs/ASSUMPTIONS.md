@@ -18,3 +18,4 @@ Every assumption made while building, in one place. The README lists the ones a 
 - A large fast-forward can make a send that is in flight look stuck. That only matters in the demo.
 - Admin actions are recorded as events too: `ADMIN_CONTACT_UPDATED` and `ADMIN_TASK_CLOSED` are two event types added beyond the spec's list.
 - A failed send drops off Needs attention once its fallback or a later message reached the same contact, or the student left that stage.
+- Fast-forward runs send retries at their own times on the way, but jobs only once at the end, so a big jump shows the retry-then-fallback story without creating a backlog of reminders.

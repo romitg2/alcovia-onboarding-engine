@@ -2,6 +2,7 @@ import { beforeEach, expect, test } from "vitest";
 import { now } from "@/server/clock";
 import { db } from "@/server/db";
 import { fastForward, jumpToNextDueJob } from "@/server/engine/fastForward";
+import { runDueJobs } from "@/server/engine/runDueJobs";
 import { tick } from "@/server/engine/tick";
 import { enterStudent, HOUR, ist, resetDb, setNow } from "./helpers";
 
@@ -91,5 +92,51 @@ test("a jump of 3 days produces one reminder per student, not a backlog", async 
     expect(pending).toHaveLength(1);
     expect(pending[0].sequence).toBe(2);
     near(pending[0].dueAt, ist("2026-12-18 14:00"));
+  }
+});
+
+test("one +1 hour runs every send retry on the way: WhatsApp fails three times, then SMS is sent", async () => {
+  await setNow(ist("2026-12-15 10:00"));
+  await enterStudent("pay_1", { parentPhone: "+919811111111" });
+  await tick();
+  const whatsapp = () => db.message.findFirstOrThrow({ where: { channel: "WHATSAPP" } });
+  expect((await whatsapp()).attempts).toBe(1);
+
+  await fastForward(HOUR);
+
+  const failed = await whatsapp();
+  expect([failed.status, failed.attempts]).toEqual(["FAILED", 3]);
+  const sms = await db.message.findFirstOrThrow({ where: { channel: "SMS" } });
+  expect(sms.status).toBe("SENT");
+  // The retries happened at their own times: the fallback went out about 6 minutes in, not at 11:00.
+  near(sms.sentAt!, new Date(ist("2026-12-15 10:06").getTime()));
+  near(await now(), ist("2026-12-15 11:00"));
+});
+
+test("a 3-day jump with a retry on the way still produces one reminder per student", async () => {
+  await setNow(ist("2026-12-15 10:00"));
+  const student = await enterStudent("pay_1", { parentPhone: "+919811111111" });
+  await tick();
+
+  await fastForward(72 * HOUR);
+
+  expect(await db.job.count({ where: { studentId: student.id, sequence: 1, status: "DONE" } })).toBe(1);
+  const pending = await db.job.findMany({ where: { studentId: student.id, status: "PENDING" } });
+  expect(pending.map((j) => j.sequence)).toEqual([2]);
+  expect(await db.message.count({ where: { templateKey: "PARENT_FORM_REMINDER", channel: "EMAIL" } })).toBe(1);
+});
+
+test("a message held by quiet hours inside the jump goes out at 8:00 AM, not at the end of the jump", async () => {
+  await setNow(ist("2026-12-15 19:59"));
+  await enterStudent();
+  await runDueJobs(); // queued at 7:59 PM, not sent yet
+  await setNow(ist("2026-12-15 20:01"));
+  await tick(); // now held until 8:00 AM
+
+  await fastForward(16 * HOUR); // to 12:01 PM the next day
+  const messages = await db.message.findMany({ where: { templateKey: "PARENT_FORM_LINK" } });
+  for (const m of messages) {
+    expect(m.status).toBe("SENT");
+    near(m.sentAt!, ist("2026-12-16 08:00"));
   }
 });
