@@ -20,7 +20,9 @@ export type EntryEvent = {
 export type FormPayload = { studentPhone?: string; grade: string; school: string };
 
 // Stage events. Their idempotency key is always "{studentId}:{type}".
-export type StageEvent = { type: "FORM_SUBMITTED"; studentId: string; payload: FormPayload };
+export type StageEvent =
+  | { type: "FORM_SUBMITTED"; studentId: string; payload: FormPayload }
+  | { type: "FIRST_LOGIN"; studentId: string; payload: Record<string, never> };
 
 export type EngineEvent = EntryEvent | StageEvent;
 
@@ -31,6 +33,7 @@ export type ApplyResult =
 // Each stage event is valid from exactly one stage and leads to exactly one stage.
 const TRANSITIONS: Record<StageEvent["type"], { from: Stage; to: Stage }> = {
   FORM_SUBMITTED: { from: "AWAITING_PARENT_FORM", to: "AWAITING_FIRST_LOGIN" },
+  FIRST_LOGIN: { from: "AWAITING_FIRST_LOGIN", to: "ONBOARDING_QUESTIONS" },
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -141,6 +144,15 @@ async function transition(tx: Db, event: StageEvent, at: Date, settings: Setting
       },
     });
     await scheduleFirstJob(tx, studentId, to, at, settings);
+  }
+  if (event.type === "FIRST_LOGIN") {
+    // Pin the question tree that is published right now. A later publish
+    // cannot contradict answers this student has already given.
+    const tree = await tx.questionTree.findFirstOrThrow({
+      where: { status: "PUBLISHED" },
+      orderBy: { version: "desc" },
+    });
+    await tx.student.update({ where: { id: studentId }, data: { treeId: tree.id } });
   }
   return { duplicate: false, studentId, transitioned: true };
 }
