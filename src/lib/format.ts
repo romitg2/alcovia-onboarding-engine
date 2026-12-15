@@ -13,6 +13,20 @@ export function formatTime(value: string | Date | null | undefined): string {
   }).format(new Date(value));
 }
 
+// The clock bar shows seconds too: "15 Dec, 9:59:50 pm".
+export function formatClock(value: string | Date | null | undefined): string {
+  if (!value) return "-";
+  return new Intl.DateTimeFormat("en-IN", {
+    timeZone: TIMEZONE,
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: true,
+  }).format(new Date(value));
+}
+
 // "3h 20m" between two moments.
 export function formatDuration(from: string | Date, to: string | Date): string {
   const minutes = Math.max(0, Math.floor((new Date(to).getTime() - new Date(from).getTime()) / 60000));

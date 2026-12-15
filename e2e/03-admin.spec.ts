@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { firePayment, login, openStudent, pressClock } from "./helpers";
+import { advanceHours, firePayment, jumpToNextDueJob, login, openStudent, setClock } from "./helpers";
 
 test.beforeEach(async ({ page }) => {
   await login(page);
@@ -27,7 +27,7 @@ test("a phone ending in 1111 retries on WhatsApp, fails, then falls back to SMS"
     parentPhone: "+919811111111",
   });
   // Attempt 1 failed at once. The retries wait 1, then 5 minutes, and all happen inside this hour.
-  await pressClock(page, "+1 hour");
+  await advanceHours(page, 1);
 
   await openStudent(page, "Fallback Kid");
   const whatsapp = page.getByRole("row", { name: /WHATSAPP/ });
@@ -83,8 +83,8 @@ test("pause holds the reminder, resume sends it once, and resend queues one manu
   await expect(page.getByText("Paused", { exact: true })).toBeVisible();
 
   // The reminder comes due while paused: nothing new is sent.
-  await pressClock(page, "+4 hours");
-  await pressClock(page, "+1 hour");
+  await advanceHours(page, 4);
+  await advanceHours(page, 1);
   await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Resume" }).click();
@@ -95,7 +95,7 @@ test("pause holds the reminder, resume sends it once, and resend queues one manu
   // Either response may land last. What matters is that exactly one set was queued.
   await expect(page.getByText(/Queued 2 messages\.|Already queued\./)).toBeVisible();
   await expect(page.getByRole("row", { name: /manual resend/ })).toHaveCount(2);
-  await pressClock(page, "+1 hour");
+  await advanceHours(page, 1);
   await expect(page.getByRole("row", { name: /manual resend/ })).toHaveCount(2);
 });
 
@@ -105,7 +105,7 @@ test("six ignored reminders end in an escalated student and a call task for the 
   const row = page.getByRole("row", { name: /Silent Family/ });
   // Other students have jobs too, so keep jumping until this one escalates.
   for (let i = 0; i < 60 && (await row.getByText("Escalated").count()) === 0; i++) {
-    await pressClock(page, "Jump to next due job");
+    await jumpToNextDueJob(page);
   }
   await expect(row).toContainText("Escalated");
   await expect(row).toContainText("Awaiting parent form");
@@ -125,6 +125,32 @@ test("six ignored reminders end in an escalated student and a call task for the 
   await expect(page.getByText("Escalated")).toHaveCount(0);
   await page.goto("/admin");
   await expect(page.getByRole("row", { name: /Silent Family/ })).not.toContainText("Escalated");
+});
+
+test("the clock can be set to an exact second, and a reminder due in quiet hours waits for 8:00 AM", async ({ page }) => {
+  // Whatever day the earlier tests left the clock on, go to 5:59:50 PM and pay.
+  await setClock(page, 5, 59, 50, "PM");
+  await expect(page.getByTestId("clock-now")).toContainText(/5:59:5\d pm/);
+  await expect(page.getByText("Send window open")).toBeVisible();
+  await firePayment(page, { paymentId: "pay_e2e_quiet", studentName: "Quiet Hours" });
+
+  // The first message went out at once. The 4-hour reminder would be about 10 PM: it is already planned for 8 AM.
+  await openStudent(page, "Quiet Hours");
+  await expect(page.getByRole("row", { name: /PARENT_FORM_LINK/ })).toHaveCount(2);
+  await expect(page.getByText(/REMINDER #1 for Awaiting parent form: due .*8:00 am/)).toBeVisible();
+
+  // 10:00:00 PM exactly: quiet hours, and nothing new was sent.
+  await setClock(page, 10, 0, 0, "PM");
+  await expect(page.getByTestId("clock-now")).toContainText(/10:00:0\d pm/);
+  await expect(page.getByText("Quiet hours: messages are held until 08:00")).toBeVisible();
+  await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(0);
+
+  // 7:59:59 AM: one second early, still nothing. 8:00:00 AM: the reminder goes out.
+  await setClock(page, 7, 59, 59, "AM");
+  await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(0);
+  await setClock(page, 8, 0, 0, "AM");
+  await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(2);
+  await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ }).first()).toContainText("SENT");
 });
 
 test("config: a changed interval is saved, and the JSON tree editor validates and publishes", async ({ page }) => {
@@ -239,6 +265,26 @@ test("the outbox lists every message, and a row opens the full message in a side
   await expect(panel.getByText("Idempotency key")).toBeVisible();
   await expect(panel.getByText(/Accepted by the provider on|Gave up after|Waiting to send|Cancelled/)).toBeVisible();
   await expect(panel.getByRole("link", { name: /^Open / })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // Filters narrow the list. Each one is a plain match on a column.
+  const count = page.getByTestId("outbox-count");
+  const rows = page.locator("tbody tr");
+  await page.getByLabel("Status").selectOption("FAILED");
+  await expect(count).not.toContainText(/Showing (\d+) of \1$/);
+  for (const text of await rows.allInnerTexts()) expect(text).toContain("FAILED");
+
+  await page.getByLabel("Channel").selectOption("WHATSAPP");
+  for (const text of await rows.allInnerTexts()) expect(text).toContain("WHATSAPP");
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await page.getByLabel("Search messages").fill("Silent Family");
+  await expect(rows.first()).toContainText("Silent Family");
+  for (const text of await rows.allInnerTexts()) expect(text).toContain("Silent Family");
+
+  await page.getByLabel("Search messages").fill("no-such-thing-anywhere");
+  await expect(count).toContainText("Showing 0 of");
+  await expect(page.getByText("No messages yet.")).toBeVisible();
 });
 
 test("templates say what they are for, insert variables with a click, and refuse a misspelt one", async ({ page }) => {

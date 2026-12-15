@@ -36,12 +36,34 @@ export async function linkFromMessages(page: Page, kind: "f" | "app"): Promise<s
   return text.match(pattern)![0];
 }
 
-// Press a clock bar button, then wait for the server to finish and the clock bar to refresh.
-export async function pressClock(page: Page, button: "+1 hour" | "+4 hours" | "Jump to next due job") {
+// Wait for a clock move to finish on the server and for the clock bar to refresh.
+async function clockMoved(page: Page, click: () => Promise<void>) {
   const moved = page.waitForResponse(
-    (r) => r.request().method() === "POST" && /admin\.(fastForward|jumpToNextDueJob)/.test(r.url()),
+    (r) => r.request().method() === "POST" && /admin\.(setClock|jumpToNextDueJob)/.test(r.url()),
   );
-  await page.getByRole("button", { name: button }).click();
+  await click();
   await moved;
   await page.waitForResponse((r) => r.request().method() === "GET" && r.url().includes("admin.clock"));
+}
+
+export async function jumpToNextDueJob(page: Page) {
+  await clockMoved(page, () => page.getByRole("button", { name: "Jump to next due job" }).click());
+}
+
+// Set the simulated clock to an exact time of day, e.g. setClock(page, 9, 59, 50, "PM").
+export async function setClock(page: Page, hour: number, minute: number, second: number, period: "AM" | "PM") {
+  await page.getByLabel("Hour").fill(String(hour));
+  await page.getByLabel("Minute").fill(String(minute));
+  await page.getByLabel("Second").fill(String(second));
+  await page.getByLabel("AM or PM").selectOption(period);
+  await clockMoved(page, () => page.getByRole("button", { name: "Set time" }).click());
+}
+
+// Move the clock forward by whole hours, through the same "Set time" control:
+// read the time on the bar, add the hours, and set that.
+export async function advanceHours(page: Page, hours: number) {
+  const text = await page.getByTestId("clock-now").innerText(); // "15 Dec, 10:00:05 am"
+  const [, h, m, s, period] = text.match(/(\d+):(\d+):(\d+)\s*(am|pm)/i)!;
+  const hour24 = ((Number(h) % 12) + (period.toLowerCase() === "pm" ? 12 : 0) + hours) % 24;
+  await setClock(page, hour24 % 12 || 12, Number(m), Number(s), hour24 >= 12 ? "PM" : "AM");
 }
