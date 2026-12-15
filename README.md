@@ -34,7 +34,7 @@ Fire a payment from **Simulate**, then move time with the clock bar. Links for t
 
 ## Left out of v1
 
-Real providers and delivery receipts (mocks answer at send time), real admin auth (one shared password), real student login (a tokenised link stands in for OTP), a visual tree editor (JSON editor with validation and a simulator), LLM features, Stage 6 beyond the study log nudge, per-parent quiet hours, editing an onboarding answer.
+Real providers and delivery receipts (mocks answer at send time), real admin auth (one shared password), real student login (a tokenised link stands in for OTP), a drag-and-drop tree canvas (the editor is cards plus a JSON tab, with live validation and a simulator), LLM features, Stage 6 beyond the study log nudge, per-parent quiet hours, editing an onboarding answer.
 
 ## The one honest gap
 

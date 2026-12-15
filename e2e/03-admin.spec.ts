@@ -124,7 +124,7 @@ test("six ignored reminders end in an escalated student and a call task for the 
   await expect(page.getByRole("row", { name: /Silent Family/ })).not.toContainText("Escalated");
 });
 
-test("config: a changed interval is saved, and the tree editor validates, simulates and publishes", async ({ page }) => {
+test("config: a changed interval is saved, and the JSON tree editor validates and publishes", async ({ page }) => {
   await page.goto("/admin/config");
   await page.getByLabel("Reminder interval (minutes)").fill("120");
   await page.getByRole("button", { name: "Save settings" }).click();
@@ -143,15 +143,17 @@ test("config: a changed interval is saved, and the tree editor validates, simula
   await expect(page.getByText("Do you want to start a business?", { exact: true })).toBeVisible();
   await expect(page.getByText("Which exam?", { exact: true })).toHaveCount(0);
 
-  // A forward reference cannot be published.
+  // The JSON tab edits the same tree. A forward reference is flagged as you type and cannot be published.
+  await page.getByRole("button", { name: "JSON" }).click();
   const editor = page.locator("textarea.font-mono");
   const valid = await editor.inputValue();
   const broken = JSON.parse(valid);
   broken.questions[0].showIf = { all: [{ q: "exam_prep", op: "eq", value: "yes" }] };
   await editor.fill(JSON.stringify(broken));
-  await page.getByRole("button", { name: "Publish" }).click();
   await expect(page.getByText('showIf refers to "exam_prep", which is not an earlier question.')).toBeVisible();
-  await expect(page.getByText("Published version: 1")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
+  await editor.fill("{ not json");
+  await expect(page.getByText(/Not valid JSON/)).toBeVisible();
 
   // A valid edit publishes as version 2, with no deploy.
   const edited = JSON.parse(valid);
@@ -159,6 +161,54 @@ test("config: a changed interval is saved, and the tree editor validates, simula
   await editor.fill(JSON.stringify(edited));
   await page.getByRole("button", { name: "Publish" }).click();
   await expect(page.getByText("Published version: 2")).toBeVisible();
+});
+
+test("the visual tree editor adds a conditional question, and the simulator follows it", async ({ page }) => {
+  await page.goto("/admin/config");
+  await expect(page.getByTestId("question-3")).toBeVisible();
+  // "Which exam?" is drawn as a branch, with its rule in plain words.
+  await expect(page.getByTestId("question-2")).toContainText("exam_prep is yes");
+
+  await page.getByRole("button", { name: "Add question" }).click();
+  const card = page.getByTestId("question-4");
+  await card.getByLabel("Question id").fill("coaching");
+  await card.getByLabel("Question text").fill("Do you attend coaching classes?");
+  await card.getByLabel("New option").fill("sometimes");
+  await card.getByLabel("New option").press("Enter");
+  await card.getByRole("button", { name: "Add condition" }).click();
+  await card.getByLabel("Depends on question").selectOption("exam_prep");
+  await card.getByLabel("Answer").selectOption("yes");
+  await expect(card).toContainText("exam_prep is yes");
+  await expect(page.getByText("Valid. No problems found.")).toBeVisible();
+
+  // Moving it above the question it depends on is flagged at once.
+  for (let i = 4; i > 1; i--) await page.getByTestId(`question-${i}`).getByRole("button", { name: "↑" }).click();
+  await expect(page.getByText('Question "coaching": showIf refers to "exam_prep", which is not an earlier question.')).toBeVisible();
+  await expect(page.getByRole("button", { name: "Publish" })).toBeDisabled();
+  for (let i = 1; i < 4; i++) await page.getByTestId(`question-${i}`).getByRole("button", { name: "↓" }).click();
+  await expect(page.getByText("Valid. No problems found.")).toBeVisible();
+
+  // Simulate "yes": the new question appears, with the new option.
+  const coaching = page.getByText("Do you attend coaching classes?", { exact: true });
+  await page.getByRole("button", { name: "Simulate" }).click();
+  await page.getByRole("button", { name: "10", exact: true }).click();
+  await page.getByRole("button", { name: "yes", exact: true }).click();
+  await page.getByRole("button", { name: "JEE", exact: true }).click();
+  await page.getByRole("button", { name: "not sure", exact: true }).click();
+  await expect(coaching).toBeVisible();
+  await expect(page.getByRole("button", { name: "sometimes", exact: true })).toBeVisible();
+
+  // Simulate "no": it never appears.
+  await page.getByRole("button", { name: "Restart" }).click();
+  await page.getByRole("button", { name: "10", exact: true }).click();
+  await page.getByRole("button", { name: "no", exact: true }).click();
+  await page.getByRole("button", { name: "not sure", exact: true }).click();
+  await expect(page.getByText("Onboarding complete. Content shown:")).toBeVisible();
+  await expect(coaching).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Publish" }).click();
+  await expect(page.getByText("Published version: 3")).toBeVisible();
+  await expect(page.getByTestId("question-4").getByLabel("Question id")).toHaveValue("coaching");
 });
 
 test("the outbox lists every message, newest first", async ({ page }) => {
