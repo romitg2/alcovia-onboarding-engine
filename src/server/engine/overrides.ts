@@ -87,3 +87,32 @@ export async function resendCurrentStep(studentId: string, requestId: string) {
     throw error;
   }
 }
+
+// Fix a wrong phone number or email. Changing a contact clears its "invalid" flag,
+// which brings that channel back for the next reminder (and for a manual resend).
+export async function updateContact(
+  studentId: string,
+  contact: { parentPhone: string; parentEmail: string; studentPhone: string | null },
+) {
+  await db.$transaction(async (tx) => {
+    const at = nowFrom(await getSettings(tx));
+    const before = await tx.student.findUniqueOrThrow({ where: { id: studentId } });
+    await tx.student.update({
+      where: { id: studentId },
+      data: {
+        ...contact,
+        phoneInvalid: contact.parentPhone === before.parentPhone ? before.phoneInvalid : false,
+        emailInvalid: contact.parentEmail === before.parentEmail ? before.emailInvalid : false,
+      },
+    });
+    await tx.event.create({
+      data: {
+        studentId,
+        type: "ADMIN_CONTACT_UPDATED",
+        idempotencyKey: `admin:ADMIN_CONTACT_UPDATED:${randomUUID()}`,
+        payload: contact,
+        createdAt: at,
+      },
+    });
+  });
+}

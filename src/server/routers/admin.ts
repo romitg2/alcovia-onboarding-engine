@@ -6,7 +6,7 @@ import { getSettings, now, nowFrom } from "../clock";
 import { db } from "../db";
 import { applyEvent } from "../engine/applyEvent";
 import { fastForward, jumpToNextDueJob } from "../engine/fastForward";
-import { reassignCro, resendCurrentStep, setPaused } from "../engine/overrides";
+import { reassignCro, resendCurrentStep, setPaused, updateContact } from "../engine/overrides";
 import { validateTree } from "../engine/questions";
 import { tick } from "../engine/tick";
 import { signWebhook } from "../webhook";
@@ -179,6 +179,22 @@ export const adminRouter = router({
     .input(z.object({ studentId: z.string(), croId: z.string() }))
     .mutation(async ({ input }) => {
       await reassignCro(input.studentId, input.croId);
+      return { ok: true };
+    }),
+
+  // Nothing is sent here. The admin presses "Resend current step" if they want it out now.
+  updateContact: adminProcedure
+    .input(
+      z.object({
+        studentId: z.string(),
+        parentPhone: entryInput.shape.parentPhone,
+        parentEmail: entryInput.shape.parentEmail,
+        studentPhone: z.string().trim().max(20),
+      }),
+    )
+    .mutation(async ({ input }) => {
+      const { studentId, studentPhone, ...parent } = input;
+      await updateContact(studentId, { ...parent, studentPhone: studentPhone || null });
       return { ok: true };
     }),
 

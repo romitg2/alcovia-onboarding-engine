@@ -206,3 +206,55 @@ test("needs attention returns failed sends, invalid contacts, open tasks and stu
   expect(row(invalid.id).failedSends).toBe(1);
   expect(row(invalid.id).escalated).toBe(false);
 });
+
+test("fixing an invalid number clears the flag, and the resend and next reminder use the new number", async () => {
+  const student = await enterStudent("pay_1", { parentPhone: "+919800000000", parentEmail: "bounce@example.com" });
+  await tick();
+  expect((await admin().attention()).invalidContacts).toHaveLength(1);
+
+  // Only the phone is corrected: the email flag stays.
+  await admin().updateContact({
+    studentId: student.id,
+    parentPhone: "+919812345678",
+    parentEmail: "bounce@example.com",
+    studentPhone: "",
+  });
+  let saved = await db.student.findUniqueOrThrow({ where: { id: student.id } });
+  expect([saved.parentPhone, saved.phoneInvalid, saved.emailInvalid]).toEqual(["+919812345678", false, true]);
+
+  await admin().updateContact({
+    studentId: student.id,
+    parentPhone: "+919812345678",
+    parentEmail: "anita@example.com",
+    studentPhone: "",
+  });
+  saved = await db.student.findUniqueOrThrow({ where: { id: student.id } });
+  expect(saved.emailInvalid).toBe(false);
+  expect((await admin().attention()).invalidContacts).toHaveLength(0);
+  expect(await db.event.count({ where: { type: "ADMIN_CONTACT_UPDATED" } })).toBe(2);
+
+  // A resend reaches the corrected contacts.
+  await admin().resend({ studentId: student.id, requestId: "req_fixed" });
+  const manual = await db.message.findMany({ where: { manual: true }, orderBy: { channel: "asc" } });
+  expect(manual.map((m) => [m.channel, m.toAddress, m.status])).toEqual([
+    ["WHATSAPP", "+919812345678", "SENT"],
+    ["EMAIL", "anita@example.com", "SENT"],
+  ]);
+
+  // So does the next scheduled reminder.
+  await setNow(new Date(start.getTime() + 4 * HOUR + 60 * 1000));
+  await tick();
+  const reminders = await db.message.findMany({ where: { templateKey: "PARENT_FORM_REMINDER" } });
+  expect(reminders.map((m) => [m.channel, m.toAddress, m.status]).sort()).toEqual([
+    ["EMAIL", "anita@example.com", "SENT"],
+    ["WHATSAPP", "+919812345678", "SENT"],
+  ]);
+});
+
+test("a contact update rejects a bad email and changes nothing", async () => {
+  const student = await enterStudent();
+  await expect(
+    admin().updateContact({ studentId: student.id, parentPhone: "+919812345678", parentEmail: "nope", studentPhone: "" }),
+  ).rejects.toThrow();
+  expect(await db.event.count({ where: { type: "ADMIN_CONTACT_UPDATED" } })).toBe(0);
+});

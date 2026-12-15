@@ -2,6 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { StudentActions } from "@/components/admin/student-actions";
+import { ContactForm } from "@/components/admin/contact-form";
 import { MessageTable } from "@/components/admin/message-table";
 import { Badge } from "@/components/ui/badge";
 import { formatDuration, formatTime, STAGE_NAMES } from "@/lib/format";
@@ -42,6 +43,17 @@ export default function StudentPage() {
           canResend={student.stage === "AWAITING_PARENT_FORM" || student.stage === "AWAITING_FIRST_LOGIN"}
         />
       </div>
+
+      <section>
+        <h2 className="mb-2 font-semibold">Contact details</h2>
+        <ContactForm
+          key={`${student.parentPhone}|${student.parentEmail}|${student.studentPhone}`}
+          studentId={student.id}
+          parentPhone={student.parentPhone}
+          parentEmail={student.parentEmail}
+          studentPhone={student.studentPhone ?? ""}
+        />
+      </section>
 
       <section>
         <h2 className="mb-2 font-semibold">Open tasks</h2>
