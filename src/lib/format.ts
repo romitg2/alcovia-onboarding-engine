@@ -43,3 +43,9 @@ export const STAGE_NAMES: Record<string, string> = {
   ONBOARDING_QUESTIONS: "Onboarding questions",
   ACTIVE: "Active",
 };
+
+// "20:00" -> "8:00 PM". Settings store 24-hour times. People read 12-hour ones.
+export function formatHHMM(value: string): string {
+  const [hour, minute] = value.split(":").map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, "0")} ${hour >= 12 ? "PM" : "AM"}`;
+}
