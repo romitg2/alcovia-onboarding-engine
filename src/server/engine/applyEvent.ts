@@ -22,7 +22,8 @@ export type FormPayload = { studentPhone?: string; grade: string; school: string
 // Stage events. Their idempotency key is always "{studentId}:{type}".
 export type StageEvent =
   | { type: "FORM_SUBMITTED"; studentId: string; payload: FormPayload }
-  | { type: "FIRST_LOGIN"; studentId: string; payload: Record<string, never> };
+  | { type: "FIRST_LOGIN"; studentId: string; payload: Record<string, never> }
+  | { type: "ONBOARDING_COMPLETED"; studentId: string; payload: Record<string, never> };
 
 export type EngineEvent = EntryEvent | StageEvent;
 
@@ -34,6 +35,7 @@ export type ApplyResult =
 const TRANSITIONS: Record<StageEvent["type"], { from: Stage; to: Stage }> = {
   FORM_SUBMITTED: { from: "AWAITING_PARENT_FORM", to: "AWAITING_FIRST_LOGIN" },
   FIRST_LOGIN: { from: "AWAITING_FIRST_LOGIN", to: "ONBOARDING_QUESTIONS" },
+  ONBOARDING_COMPLETED: { from: "ONBOARDING_QUESTIONS", to: "ACTIVE" },
 };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
