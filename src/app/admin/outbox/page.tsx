@@ -1,20 +1,17 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
 import { MessageTable } from "@/components/admin/message-table";
 import { Input } from "@/components/ui/input";
-import { formatTime, STAGE_NAMES } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 
-// QUEUED = written and waiting to go out (pending). SENDING = in flight right now.
-const STATUSES = ["QUEUED", "SENDING", "SENT", "FAILED", "CANCELLED"];
+// SCHEDULED = a reminder that is planned but not written yet. QUEUED = written, waiting to go out.
+const STATUSES = ["SCHEDULED", "QUEUED", "SENDING", "SENT", "FAILED", "CANCELLED"];
 const CHANNELS = ["WHATSAPP", "SMS", "EMAIL"];
 const RECIPIENTS = ["PARENT", "STUDENT", "CRO"];
 
 export default function OutboxPage() {
   const outbox = trpc.admin.outbox.useQuery(undefined, { refetchInterval: 5000 });
-  const upcoming = trpc.admin.upcoming.useQuery(undefined, { refetchInterval: 5000 });
   const [filters, setFilters] = useState({ status: "", channel: "", recipient: "", search: "" });
   const all = outbox.data ?? [];
 
@@ -49,8 +46,8 @@ export default function OutboxPage() {
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Outbox</h1>
       <p className="text-sm text-muted-foreground">
-        Every message across all students, newest first. Providers are mocked, so this is what would have been sent.
-        Click a row to read the full message.
+        What is scheduled next, then every message written so far, newest first. Providers are mocked, so this is
+        what would have been sent. Click a row for the details.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <Input
@@ -75,25 +72,6 @@ export default function OutboxPage() {
       </div>
       <MessageTable messages={shown} />
 
-      <section className="space-y-2 pt-4">
-        <h2 className="font-semibold">Scheduled next ({upcoming.data?.length ?? 0})</h2>
-        <p className="text-sm text-muted-foreground">
-          Not messages yet: a reminder is only written (and shown above) when it comes due. A message that is written
-          but waiting, for example held by quiet hours, shows above as QUEUED.
-        </p>
-        <ul className="text-sm">
-          {upcoming.data?.map((job) => (
-            <li key={job.id}>
-              <span className="text-muted-foreground">{formatTime(job.dueAt)}</span> ·{" "}
-              <Link className="underline" href={`/admin/students/${job.student.id}`}>
-                {job.student.name}
-              </Link>{" "}
-              · {job.kind === "REMINDER" ? (job.sequence === 0 ? "First message" : `Reminder ${job.sequence}`) : "Study log check"}{" "}
-              ({STAGE_NAMES[job.stage]}){job.student.paused && " · paused, will wait"}
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 }

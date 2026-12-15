@@ -265,6 +265,7 @@ test("the visual tree editor adds a conditional question, and the simulator foll
 test("the outbox lists every message, and a row opens the full message in a side panel", async ({ page }) => {
   await page.goto("/admin/outbox");
   await expect(page.getByRole("columnheader", { name: "Student" })).toBeVisible();
+  await page.getByLabel("Status").selectOption("SENT");
   const row = page.getByRole("row", { name: /PARENT_FORM_LINK/ }).first();
   await expect(row).toContainText("Welcome: onboarding form link");
 
@@ -272,7 +273,7 @@ test("the outbox lists every message, and a row opens the full message in a side
   const panel = page.getByRole("dialog");
   await expect(panel.getByRole("heading", { name: "Welcome: onboarding form link" })).toBeVisible();
   await expect(panel.getByText("Idempotency key")).toBeVisible();
-  await expect(panel.getByText(/Accepted by the provider on|Gave up after|Waiting to send|Cancelled/)).toBeVisible();
+  await expect(panel.getByText(/Accepted by the provider on/)).toBeVisible();
   await expect(panel.getByRole("link", { name: /^Open / })).toBeVisible();
   await page.keyboard.press("Escape");
 
@@ -338,9 +339,15 @@ test("the CRO page shows each CRO's students and calls to make, and the outbox l
   await expect(page.getByText(/\d+ onboarding · \d+ active/).first()).toBeVisible();
   await expect(page.getByRole("link", { name: "Meera Shah" })).toBeVisible();
 
+  // Reminders that are not due yet sit in the same outbox table, as SCHEDULED rows.
   await page.goto("/admin/outbox");
-  await expect(page.getByRole("heading", { name: /Scheduled next \(\d+\)/ })).toBeVisible();
-  await expect(page.getByText(/Reminder \d+|Study log check/).first()).toBeVisible();
+  await page.getByLabel("Status").selectOption("SCHEDULED");
+  const scheduled = page.locator("tbody tr");
+  await expect(scheduled.first()).toContainText("SCHEDULED");
+  await expect(scheduled.first()).toContainText("due ");
+  for (const text of await scheduled.allInnerTexts()) expect(text).toContain("SCHEDULED");
+  await scheduled.first().click();
+  await expect(page.getByRole("dialog").getByText(/Planned for .* Not written yet\./)).toBeVisible();
 
   await page.goto("/admin");
   await expect(page.getByRole("columnheader", { name: "Alerts" })).toBeVisible();

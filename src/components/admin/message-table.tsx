@@ -35,10 +35,12 @@ const STATUS_VARIANT: Record<string, "default" | "secondary" | "destructive" | "
   SENDING: "secondary",
   FAILED: "destructive",
   CANCELLED: "outline",
+  SCHEDULED: "outline",
 };
 
 // What a status means, in words an ops person can act on.
 function explain(m: MessageRow): string {
+  if (m.status === "SCHEDULED") return `Planned for ${formatTime(m.nextAttemptAt)}. Not written yet.`;
   if (m.status === "SENT") return `Accepted by the provider on ${formatTime(m.sentAt)}.`;
   if (m.status === "QUEUED") return `Waiting to send. Next attempt: ${formatTime(m.nextAttemptAt)}.`;
   if (m.status === "SENDING") return "Being sent right now.";
@@ -57,7 +59,7 @@ export function MessageTable({ messages }: { messages: MessageRow[] }) {
       <Table>
         <TableHeader>
           <TableRow>
-            <TableHead>Created</TableHead>
+            <TableHead>When</TableHead>
             {messages[0]?.student && <TableHead>Student</TableHead>}
             <TableHead>To</TableHead>
             <TableHead>Channel</TableHead>
@@ -93,6 +95,9 @@ export function MessageTable({ messages }: { messages: MessageRow[] }) {
               </TableCell>
               <TableCell>
                 <Badge variant={STATUS_VARIANT[m.status]}>{m.status}</Badge>
+                {m.status === "SCHEDULED" && (
+                  <div className="text-xs text-muted-foreground">due {formatTime(m.nextAttemptAt)}</div>
+                )}
                 {m.status === "QUEUED" && (
                   <div className="text-xs text-muted-foreground">sends {formatTime(m.nextAttemptAt)}</div>
                 )}
@@ -123,7 +128,7 @@ function MessageDetail({ message: m }: { message: MessageRow }) {
     ["To", `${m.recipient.toLowerCase()} · ${m.toAddress}`],
     ["Channel", `${m.channel}${m.fallbackOfId ? " (fallback after WhatsApp failed)" : ""}${m.manual ? " (manual resend)" : ""}`],
     ["Stage", STAGE_NAMES[m.stage] ?? m.stage],
-    ["Created", formatTime(m.createdAt)],
+    [m.status === "SCHEDULED" ? "Due" : "Created", formatTime(m.createdAt)],
     ["Sent", formatTime(m.sentAt)],
     ["Attempts", m.attempts],
     ["Last error", m.lastError ?? "-"],
