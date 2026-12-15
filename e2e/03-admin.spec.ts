@@ -51,6 +51,24 @@ test("an invalid number and a bounced email appear in Needs attention", async ({
   const row = page.getByRole("listitem").filter({ hasText: "Invalid Contact" });
   await expect(row).toContainText("invalid number: +919800000000");
   await expect(row).toContainText("bounced email: bounce@example.com");
+
+  // The admin corrects both contacts on the student page, then resends.
+  await openStudent(page, "Invalid Contact");
+  await expect(page.getByText("Invalid phone")).toBeVisible();
+  await page.getByLabel("Parent phone").fill("+919812345678");
+  await page.getByLabel("Parent email").fill("fixed@example.com");
+  await page.getByRole("button", { name: "Save contact" }).click();
+  await expect(page.getByText("ADMIN_CONTACT_UPDATED")).toBeVisible();
+  await expect(page.getByText("Invalid phone")).toHaveCount(0);
+  await expect(page.getByText("Email bounced")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Resend current step" }).click();
+  const resent = page.getByRole("row", { name: /manual resend/ });
+  await expect(resent).toHaveCount(2);
+  await expect(resent.first()).toContainText("SENT");
+
+  await page.goto("/admin/attention");
+  await expect(page.getByRole("listitem").filter({ hasText: "Invalid Contact" })).toHaveCount(0);
 });
 
 test("pause holds the reminder, resume sends it once, and resend queues one manual set", async ({ page }) => {
