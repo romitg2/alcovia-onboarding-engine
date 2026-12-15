@@ -20,3 +20,6 @@ Every assumption made while building, in one place. The README lists the ones a 
 - A failed send drops off Needs attention once its fallback or a later message reached the same contact, or the student left that stage.
 - Fast-forward runs send retries at their own times on the way, but jobs only once at the end, so a big jump shows the retry-then-fallback story without creating a backlog of reminders.
 - The question tree editor has a visual tab (question cards, option chips, a "show only if" rule builder) and a JSON tab over the same data. It validates on every edit in the browser with the same function the server runs again on publish. The visual rule builder handles one group of rules (all or any); a mixed condition is edited in the JSON tab.
+- Escalating an unreachable parent creates the task only (no extra email): the CRO already gets that round's reminder email and the task shows in Needs attention. The reminder schedule carries on, so messages resume as soon as a contact is fixed.
+- Template variables are checked against a per-template list. `{{context}}` exists only for the escalation email.
+- Zero-touch counts any `ADMIN_` event (pause, resend, reassign, contact fix, task close) as a touch.

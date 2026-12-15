@@ -12,6 +12,7 @@ import { validateTree } from "../engine/questions";
 import { isInsideWindow } from "../engine/quietHours";
 import { unknownVariables } from "../engine/templateInfo";
 import { tick } from "../engine/tick";
+import { computeMetrics } from "../metrics";
 import { signWebhook } from "../webhook";
 import { adminProcedure, publicProcedure, router } from "../trpc";
 
@@ -240,6 +241,10 @@ export const adminRouter = router({
       stuckAfterHours: settings.stuckAfterHours,
     };
   }),
+
+  // ---- Metrics ----
+
+  metrics: adminProcedure.query(() => computeMetrics()),
 
   // ---- Config ----
 
