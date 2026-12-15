@@ -2,6 +2,8 @@
 
 Takes a student from "paid" (or "trial granted") to "actively using the app" with no human chasing, plus an admin panel to configure, watch and step in. One Next.js app, one worker loop, one Postgres database.
 
+**Hosted:** https://web-production-925fd211.up.railway.app/admin (Railway: web service, worker service, Postgres. Config in `.railway/railway.ts`.)
+
 ## Run it
 
 Needs Node 20+, npm and Docker.
