@@ -1,5 +1,7 @@
+import type { LinkPurpose } from "@prisma/client";
 import { db } from "@/server/db";
 import { applyEvent, type EntryEvent, type EntryPayload } from "@/server/engine/applyEvent";
+import { signToken } from "@/server/links";
 import { appRouter } from "@/server/routers";
 import { seed } from "@/server/seed";
 
@@ -51,3 +53,9 @@ export async function enterStudent(id = "pay_1", overrides: Partial<EntryPayload
 // tRPC callers for tests: with and without the admin cookie.
 export const adminCaller = () => appRouter.createCaller({ isAdmin: true, resHeaders: new Headers() });
 export const publicCaller = () => appRouter.createCaller({ isAdmin: false, resHeaders: new Headers() });
+
+// The signed token for a student's link, as it would appear in a message URL.
+export async function tokenFor(studentId: string, purpose: LinkPurpose) {
+  const link = await db.link.findUniqueOrThrow({ where: { studentId_purpose: { studentId, purpose } } });
+  return signToken(link.id);
+}
