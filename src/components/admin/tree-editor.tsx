@@ -105,7 +105,7 @@ export function TreeEditor({ initial, version }: { initial: unknown; version: nu
         </div>
       </div>
 
-      <div className="space-y-3 text-sm lg:sticky lg:top-4 lg:self-start">
+      <div className="space-y-3 text-sm lg:sticky lg:top-4 lg:self-start" data-testid="simulator">
         <h3 className="font-semibold">Simulator</h3>
         {!simulating && <p className="text-muted-foreground">Press Simulate to click through the tree as a student.</p>}
         {simulating && !valid && <p className="text-muted-foreground">Fix the problems to simulate.</p>}

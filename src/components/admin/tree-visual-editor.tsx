@@ -4,7 +4,15 @@ import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { Condition, Content, Question, Rule, TreeDefinition } from "@/server/engine/questions";
+import {
+  validateTree,
+  type Condition,
+  type Content,
+  type Question,
+  type Rule,
+  type TreeDefinition,
+} from "@/server/engine/questions";
+import { TreeDiagram } from "./tree-diagram";
 
 type Props = { tree: TreeDefinition; onChange: (tree: TreeDefinition) => void };
 
@@ -20,8 +28,8 @@ function describe(showIf: Condition | undefined): string {
   return parts.join(showIf.all ? " and " : " or ");
 }
 
-// The question tree as cards. Every edit produces a new tree object, which the
-// parent validates and can publish. The JSON tab shows the same data.
+// The question tree as a diagram plus an editable list. Every edit produces a new tree
+// object, which the parent validates and can publish. The JSON tab shows the same data.
 export function TreeVisualEditor({ tree, onChange }: Props) {
   const questions = tree.questions ?? [];
   const content = tree.content ?? [];
@@ -45,31 +53,56 @@ export function TreeVisualEditor({ tree, onChange }: Props) {
     });
   }
 
+  // Which question is open for editing. Chosen by clicking a box in the diagram or a row below.
+  const [selected, setSelected] = useState<number | null>(null);
+
   function moveQuestion(index: number, by: -1 | 1) {
     const next = [...questions];
     [next[index], next[index + by]] = [next[index + by], next[index]];
     setQuestions(next);
+    if (selected === index) setSelected(index + by);
+    else if (selected === index + by) setSelected(index);
   }
+
+  // The diagram is drawn from a valid tree only: an invalid one may not describe a real flow.
+  const drawable = validateTree(tree).length === 0;
 
   return (
     <div className="space-y-6">
-      <div className="space-y-3">
-        {questions.map((question, index) => (
-          <div
-            key={index}
-            data-testid={`question-${index}`}
-            // A conditional question is indented, so branches are visible at a glance.
-            className={`space-y-2 rounded-lg border p-3 ${question.showIf ? "ml-8 border-l-4 border-l-primary/50" : ""}`}
-          >
-            <div className="flex items-center gap-2">
-              <Badge variant="secondary">{index + 1}</Badge>
-              <Input
-                aria-label="Question id"
-                className="w-44 font-mono text-xs"
-                value={question.id}
-                onChange={(e) => renameQuestion(index, e.target.value)}
-              />
-              <span className="ml-auto flex gap-1">
+      {drawable ? (
+        <TreeDiagram
+          tree={tree}
+          selectedId={selected === null ? null : (questions[selected]?.id ?? null)}
+          onSelect={(id) => setSelected(questions.findIndex((q) => q.id === id))}
+        />
+      ) : (
+        <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+          The diagram comes back once the problems listed below are fixed.
+        </p>
+      )}
+      <p className="text-sm text-muted-foreground">
+        Click a question in the diagram, or in the list, to edit it. A question hidden on every path is in the list only.
+      </p>
+      <div className="space-y-2">
+        {questions.map((question, index) => {
+          const expanded = selected === index;
+          return (
+            <div
+              key={index}
+              data-testid={`question-${index}`}
+              className={`rounded-lg border p-3 ${expanded ? "border-foreground" : ""}`}
+            >
+              {/* The header row is always visible. Click it to open or close the question. */}
+              <div className="flex items-center gap-2">
+                <button
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left text-sm"
+                  onClick={() => setSelected(expanded ? null : index)}
+                >
+                  <Badge variant="secondary">{index + 1}</Badge>
+                  <span className="font-mono text-xs">{question.id}</span>
+                  <span className="truncate">{question.text}</span>
+                  {question.showIf && <Badge variant="outline">only if {describe(question.showIf)}</Badge>}
+                </button>
                 <Button size="sm" variant="outline" disabled={index === 0} onClick={() => moveQuestion(index, -1)}>
                   ↑
                 </Button>
@@ -84,34 +117,49 @@ export function TreeVisualEditor({ tree, onChange }: Props) {
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setQuestions(questions.filter((_, i) => i !== index))}
+                  onClick={() => {
+                    setQuestions(questions.filter((_, i) => i !== index));
+                    setSelected(null);
+                  }}
                 >
                   Delete
                 </Button>
-              </span>
+              </div>
+
+              {expanded && (
+                <div className="mt-3 space-y-2">
+                  <Input
+                    aria-label="Question id"
+                    className="w-44 font-mono text-xs"
+                    value={question.id}
+                    onChange={(e) => renameQuestion(index, e.target.value)}
+                  />
+                  <Input
+                    aria-label="Question text"
+                    value={question.text}
+                    onChange={(e) => updateQuestion(index, { text: e.target.value })}
+                  />
+                  <Options options={question.options ?? []} onChange={(options) => updateQuestion(index, { options })} />
+                  <ConditionEditor
+                    showIf={question.showIf}
+                    // Only earlier questions can be used: that is what rules out loops and contradictions.
+                    available={questions.slice(0, index)}
+                    onChange={(showIf) => updateQuestion(index, { showIf })}
+                  />
+                </div>
+              )}
             </div>
-            <Input
-              aria-label="Question text"
-              value={question.text}
-              onChange={(e) => updateQuestion(index, { text: e.target.value })}
-            />
-            <Options options={question.options ?? []} onChange={(options) => updateQuestion(index, { options })} />
-            <ConditionEditor
-              showIf={question.showIf}
-              // Only earlier questions can be used: that is what rules out loops and contradictions.
-              available={questions.slice(0, index)}
-              onChange={(showIf) => updateQuestion(index, { showIf })}
-            />
-          </div>
-        ))}
+          );
+        })}
         <Button
           variant="outline"
-          onClick={() =>
+          onClick={() => {
             setQuestions([
               ...questions,
               { id: `question_${questions.length + 1}`, text: "New question", options: ["yes", "no"] },
-            ])
-          }
+            ]);
+            setSelected(questions.length); // open the new question straight away
+          }}
         >
           Add question
         </Button>

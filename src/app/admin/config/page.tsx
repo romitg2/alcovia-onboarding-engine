@@ -28,7 +28,8 @@ export default function ConfigPage() {
       <section className="space-y-3">
         <h2 className="font-semibold">Message templates</h2>
         <p className="text-sm text-muted-foreground">
-          Variables: {"{{parentName}} {{studentName}} {{croName}} {{link}} {{reminderNumber}} {{stage}} {{context}}"}
+          Each card says who gets the message and when. Use the Insert buttons to add a variable such as the
+          parent&apos;s name: a misspelt variable cannot be saved.
         </p>
         <div className="grid gap-3 lg:grid-cols-2">
           {templates.data?.map((template) => <TemplateEditor key={template.key} template={template} />)}
