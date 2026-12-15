@@ -116,3 +116,23 @@ export async function updateContact(
     });
   });
 }
+
+// The CRO made the call (or the task no longer applies): close it by hand.
+// Tasks also close themselves when the family acts, inside applyEvent.
+export async function closeTask(taskId: string) {
+  await db.$transaction(async (tx) => {
+    const at = nowFrom(await getSettings(tx));
+    const task = await tx.croTask.findUniqueOrThrow({ where: { id: taskId } });
+    if (task.status !== "OPEN") return;
+    await tx.croTask.update({ where: { id: taskId }, data: { status: "DONE", closedAt: at } });
+    await tx.event.create({
+      data: {
+        studentId: task.studentId,
+        type: "ADMIN_TASK_CLOSED",
+        idempotencyKey: `admin:ADMIN_TASK_CLOSED:${task.id}`,
+        payload: { taskId, kind: task.kind },
+        createdAt: at,
+      },
+    });
+  });
+}

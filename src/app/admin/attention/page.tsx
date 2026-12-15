@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { CloseTaskButton } from "@/components/admin/close-task-button";
 import { MessageTable } from "@/components/admin/message-table";
 import { formatDuration, formatTime, STAGE_NAMES } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
@@ -27,6 +28,7 @@ export default function AttentionPage() {
             </Link>{" "}
             · CRO: {task.cro.name} · since {formatTime(task.createdAt)}
             <p>{task.context}</p>
+            <CloseTaskButton taskId={task.id} />
           </div>
         ))}
       </section>
@@ -67,6 +69,10 @@ export default function AttentionPage() {
 
       <section>
         <h2 className="mb-2 font-semibold">Failed sends ({failedSends.length})</h2>
+        <p className="mb-2 text-sm text-muted-foreground">
+          Only sends that still need someone: a failure drops off this list once a fallback or a later message got
+          through, or the student moved to the next stage.
+        </p>
         {failedSends.length === 0 ? none : <MessageTable messages={failedSends} />}
       </section>
     </div>

@@ -2,6 +2,7 @@
 
 import { useParams } from "next/navigation";
 import { StudentActions } from "@/components/admin/student-actions";
+import { CloseTaskButton } from "@/components/admin/close-task-button";
 import { ContactForm } from "@/components/admin/contact-form";
 import { MessageTable } from "@/components/admin/message-table";
 import { Badge } from "@/components/ui/badge";
@@ -62,6 +63,7 @@ export default function StudentPage() {
           <div key={task.id} className="rounded-lg border p-3 text-sm">
             <strong>{task.kind}</strong> · created {formatTime(task.createdAt)}
             <p>{task.context}</p>
+            <CloseTaskButton taskId={task.id} />
           </div>
         ))}
       </section>

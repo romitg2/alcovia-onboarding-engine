@@ -1,12 +1,13 @@
 import { Stage, type Prisma } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
+import { unresolvedFailedSends } from "../attention";
 import { ADMIN_COOKIE, safeEqual, sessionValue } from "../auth";
 import { getSettings, now, nowFrom } from "../clock";
 import { db } from "../db";
 import { applyEvent } from "../engine/applyEvent";
 import { fastForward, jumpToNextDueJob } from "../engine/fastForward";
-import { reassignCro, resendCurrentStep, setPaused, updateContact } from "../engine/overrides";
+import { closeTask, reassignCro, resendCurrentStep, setPaused, updateContact } from "../engine/overrides";
 import { validateTree } from "../engine/questions";
 import { tick } from "../engine/tick";
 import { signWebhook } from "../webhook";
@@ -87,9 +88,9 @@ export const adminRouter = router({
           cro: true,
           jobs: { where: { status: "PENDING" }, orderBy: { dueAt: "asc" }, take: 1 },
           tasks: { where: { status: "OPEN" } },
-          _count: { select: { messages: { where: { status: "FAILED" } } } },
         },
       });
+      const failed = await unresolvedFailedSends();
       return students.map((s) => ({
         id: s.id,
         name: s.name,
@@ -101,7 +102,7 @@ export const adminRouter = router({
         nextDueAt: s.jobs[0]?.dueAt ?? null,
         paused: s.paused,
         escalated: s.tasks.length > 0,
-        failedSends: s._count.messages,
+        failedSends: failed.filter((m) => m.studentId === s.id).length,
       }));
     }),
 
@@ -198,6 +199,11 @@ export const adminRouter = router({
       return { ok: true };
     }),
 
+  closeTask: adminProcedure.input(z.object({ taskId: z.string() })).mutation(async ({ input }) => {
+    await closeTask(input.taskId);
+    return { ok: true };
+  }),
+
   // ---- Needs attention ----
 
   // Computed by queries over Message, CroTask and Student. Nothing here is a stored flag.
@@ -206,12 +212,7 @@ export const adminRouter = router({
     const stuckBefore = new Date(nowFrom(settings).getTime() - settings.stuckAfterHours * 60 * 60 * 1000);
     const student = { select: { id: true, name: true } };
     return {
-      failedSends: await db.message.findMany({
-        where: { status: "FAILED" },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-        include: { student },
-      }),
+      failedSends: (await unresolvedFailedSends()).slice(0, 100),
       invalidContacts: await db.student.findMany({
         where: { OR: [{ phoneInvalid: true }, { emailInvalid: true }] },
         orderBy: { createdAt: "desc" },

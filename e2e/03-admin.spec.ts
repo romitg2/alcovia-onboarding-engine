@@ -36,8 +36,12 @@ test("a phone ending in 1111 retries on WhatsApp, fails, then falls back to SMS"
   await expect(sms).toContainText("fallback");
   await expect(sms).toContainText("SENT");
 
+  // The SMS got through, so this failure does not need anyone's attention.
   await page.goto("/admin/attention");
-  await expect(page.getByRole("heading", { name: /Failed sends \([1-9]/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Failed sends/ })).toBeVisible();
+  await expect(page.getByRole("row", { name: /Fallback Kid/ })).toHaveCount(0);
+  await page.goto("/admin");
+  await expect(page.getByRole("row", { name: /Fallback Kid/ })).not.toContainText("failed sends");
 });
 
 test("an invalid number and a bounced email appear in Needs attention", async ({ page }) => {
@@ -113,6 +117,13 @@ test("six ignored reminders end in an escalated student and a call task for the 
   // The first message plus exactly 6 reminders reached the parent on WhatsApp.
   await expect(page.getByRole("row", { name: /PARENT\s*\+\d+\s*WHATSAPP\s*PARENT_FORM_REMINDER/ })).toHaveCount(6);
   await expect(page.getByRole("row", { name: /CRO_ESCALATION/ })).toHaveCount(1);
+
+  // The CRO made the call: closing the task by hand clears the badge.
+  await page.getByRole("button", { name: "Mark done" }).click();
+  await expect(page.getByText("ADMIN_TASK_CLOSED")).toBeVisible();
+  await expect(page.getByText("Escalated")).toHaveCount(0);
+  await page.goto("/admin");
+  await expect(page.getByRole("row", { name: /Silent Family/ })).not.toContainText("Escalated");
 });
 
 test("config: a changed interval is saved, and the tree editor validates, simulates and publishes", async ({ page }) => {
