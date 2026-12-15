@@ -6,3 +6,245 @@ datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
 }
+
+// No @default(now()) or @updatedAt anywhere: every timestamp comes from the
+// app clock (src/server/clock.ts) so fast-forward works.
+
+enum Stage {
+  AWAITING_PARENT_FORM
+  AWAITING_FIRST_LOGIN
+  ONBOARDING_QUESTIONS
+  ACTIVE
+}
+
+enum Source {
+  PAYMENT
+  TRIAL
+}
+
+enum JobKind {
+  REMINDER
+  STUDY_LOG_CHECK
+}
+
+enum JobStatus {
+  PENDING
+  DONE
+  CANCELLED
+}
+
+enum Recipient {
+  PARENT
+  STUDENT
+  CRO
+}
+
+enum Channel {
+  WHATSAPP
+  SMS
+  EMAIL
+}
+
+enum MessageStatus {
+  QUEUED
+  SENDING
+  SENT
+  FAILED
+  CANCELLED
+}
+
+enum LinkPurpose {
+  PARENT_FORM
+  STUDENT_APP
+}
+
+enum TaskStatus {
+  OPEN
+  DONE
+}
+
+enum TreeStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+model Cro {
+  id       String    @id @default(cuid())
+  name     String
+  email    String
+  phone    String?
+  students Student[]
+  tasks    CroTask[]
+}
+
+model Student {
+  id             String        @id @default(cuid())
+  name           String
+  parentName     String
+  parentPhone    String
+  parentEmail    String
+  studentPhone   String? // filled by the parent form, optional
+  formData       Json? // everything else the parent submitted
+  source         Source
+  croId          String
+  cro            Cro           @relation(fields: [croId], references: [id])
+  stage          Stage         @default(AWAITING_PARENT_FORM)
+  stageEnteredAt DateTime // drives "stuck for how long"
+  paused         Boolean       @default(false)
+  phoneInvalid   Boolean       @default(false)
+  emailInvalid   Boolean       @default(false)
+  treeId         String? // question tree version pinned at first login
+  tree           QuestionTree? @relation(fields: [treeId], references: [id])
+  createdAt      DateTime
+  events         Event[]
+  jobs           Job[]
+  messages       Message[]
+  links          Link[]
+  tasks          CroTask[]
+  answers        Answer[]
+  studyLogs      StudyLog[]
+
+  @@index([stage])
+}
+
+// Append-only. Also the audit timeline.
+model Event {
+  id             String   @id @default(cuid())
+  studentId      String?
+  student        Student? @relation(fields: [studentId], references: [id])
+  type           String
+  idempotencyKey String   @unique // the duplicate guard
+  payload        Json
+  createdAt      DateTime
+
+  @@index([studentId, createdAt])
+}
+
+// The durable schedule.
+model Job {
+  id        String    @id @default(cuid())
+  studentId String
+  student   Student   @relation(fields: [studentId], references: [id])
+  kind      JobKind
+  stage     Stage // stage this job belongs to
+  sequence  Int // 0 = first message, 1..N = reminders
+  dueAt     DateTime
+  status    JobStatus @default(PENDING)
+  dedupeKey String    @unique // "{studentId}:{stage}:{sequence}"
+  ranAt     DateTime?
+  createdAt DateTime
+  messages  Message[]
+
+  @@index([status, dueAt])
+}
+
+// Outbox and notification history in one.
+model Message {
+  id            String        @id @default(cuid())
+  studentId     String
+  student       Student       @relation(fields: [studentId], references: [id])
+  jobId         String?
+  job           Job?          @relation(fields: [jobId], references: [id])
+  stage         Stage
+  recipient     Recipient
+  channel       Channel
+  toAddress     String
+  templateKey   String
+  body          String // rendered text, exactly what was sent
+  dedupeKey     String        @unique
+  status        MessageStatus @default(QUEUED)
+  attempts      Int           @default(0)
+  nextAttemptAt DateTime
+  lockedAt      DateTime? // set when status becomes SENDING
+  lastError     String?
+  providerId    String?
+  fallbackOfId  String? // the failed message this one replaces
+  manual        Boolean       @default(false) // admin resend
+  createdAt     DateTime
+  sentAt        DateTime?
+
+  @@index([status, nextAttemptAt])
+  @@index([studentId, createdAt])
+}
+
+model Link {
+  id        String      @id @default(uuid())
+  studentId String
+  student   Student     @relation(fields: [studentId], references: [id])
+  purpose   LinkPurpose
+  expiresAt DateTime
+  usedAt    DateTime?
+  revokedAt DateTime?
+  createdAt DateTime
+
+  @@unique([studentId, purpose]) // one live link per purpose; resend reuses it
+}
+
+// Escalations.
+model CroTask {
+  id        String     @id @default(cuid())
+  studentId String
+  student   Student    @relation(fields: [studentId], references: [id])
+  croId     String
+  cro       Cro        @relation(fields: [croId], references: [id])
+  kind      String // CALL_PARENT, CALL_ABOUT_APP, INACTIVE_STUDENT
+  context   String // human-readable: what was sent, when, what failed
+  status    TaskStatus @default(OPEN)
+  dedupeKey String     @unique // "{studentId}:{stage}:{kind}"
+  createdAt DateTime
+  closedAt  DateTime?
+}
+
+// Single row, id = 1.
+model Settings {
+  id                      Int    @id @default(1)
+  reminderIntervalMinutes Int    @default(240)
+  maxReminders            Int    @default(6)
+  windowStart             String @default("08:00")
+  windowEnd               String @default("20:00")
+  timezone                String @default("Asia/Kolkata")
+  linkExpiryDays          Int    @default(7)
+  sendMaxAttempts         Int    @default(3)
+  stuckAfterHours         Int    @default(24)
+  studyLogCheckTime       String @default("17:00")
+  parentNudgeDelayMinutes Int    @default(120)
+  clockOffsetMs           BigInt @default(0) // fast-forward
+}
+
+model Template {
+  key     String  @id
+  subject String?
+  body    String // "Hi {{parentName}}, ... {{link}}"
+}
+
+model QuestionTree {
+  id          String     @id @default(cuid())
+  version     Int        @unique
+  status      TreeStatus @default(DRAFT)
+  definition  Json
+  publishedAt DateTime?
+  students    Student[]
+}
+
+model Answer {
+  id         String   @id @default(cuid())
+  studentId  String
+  student    Student  @relation(fields: [studentId], references: [id])
+  treeId     String
+  questionId String
+  value      String
+  answeredAt DateTime
+
+  @@unique([studentId, questionId])
+}
+
+model StudyLog {
+  id        String   @id @default(cuid())
+  studentId String
+  student   Student  @relation(fields: [studentId], references: [id])
+  logDate   String // IST calendar date, "2026-12-15"
+  createdAt DateTime
+
+  @@unique([studentId, logDate])
+}
