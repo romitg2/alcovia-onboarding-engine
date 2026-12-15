@@ -1,10 +1,11 @@
 import { Prisma, type Student } from "@prisma/client";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
-import { now } from "../clock";
+import { getSettings, now, nowFrom } from "../clock";
 import { db } from "../db";
 import { applyEvent } from "../engine/applyEvent";
 import { nextQuestion, visibleContent, type Answers, type TreeDefinition } from "../engine/questions";
+import { localDate, submitStudyLog } from "../engine/studyLog";
 import { tick } from "../engine/tick";
 import { checkToken } from "../links";
 import { publicProcedure, router } from "../trpc";
@@ -32,7 +33,14 @@ export const studentAppRouter = router({
   // Everything the app screen needs for this one student.
   get: publicProcedure.input(tokenInput).query(async ({ input }) => {
     const check = await checkToken(db, input.token, "STUDENT_APP", await now());
-    if (!check.ok) return { status: check.reason, firstName: null, stage: null, question: null, content: [] };
+    if (!check.ok) return {
+        status: check.reason,
+        loggedToday: false,
+        firstName: null,
+        stage: null,
+        question: null,
+        content: [],
+      };
     const student = await db.student.findUniqueOrThrow({ where: { id: check.link.studentId } });
     const progress = await loadProgress(student);
 
@@ -45,8 +53,14 @@ export const studentAppRouter = router({
       progress && student.stage === "ACTIVE"
         ? visibleContent(progress.definition, progress.answers).map((item) => item.title)
         : [];
+    const settings = await getSettings();
+    const loggedToday =
+      (await db.studyLog.count({
+        where: { studentId: student.id, logDate: localDate(nowFrom(settings), settings) },
+      })) > 0;
     return {
       status: "OPEN" as const,
+      loggedToday,
       firstName: student.name.split(" ")[0],
       stage: student.stage,
       question: question && { id: question.id, text: question.text, options: question.options },
@@ -107,4 +121,13 @@ export const studentAppRouter = router({
       }
       return { ok: true };
     }),
+
+  // Stage 6: today's study log. A second press on the same day changes nothing.
+  submitStudyLog: publicProcedure.input(tokenInput).mutation(async ({ input }) => {
+    const student = await studentFromToken(input.token);
+    if (student.stage !== "ACTIVE") {
+      throw new TRPCError({ code: "BAD_REQUEST", message: "Finish onboarding first." });
+    }
+    return submitStudyLog(student.id);
+  }),
 });

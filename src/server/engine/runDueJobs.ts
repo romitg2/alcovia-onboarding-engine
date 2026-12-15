@@ -4,6 +4,7 @@ import { getSettings, nowFrom } from "../clock";
 import { db, type Db } from "../db";
 import { buildMessages, planMessages } from "./messages";
 import { isInsideWindow, nextAllowedTime } from "./quietHours";
+import { runStudyLogCheck } from "./studyLog";
 
 // Decides what to send. It only writes to Postgres, never calls a channel.
 // Returns how many jobs were handled.
@@ -47,6 +48,13 @@ async function runOneJob(): Promise<boolean> {
     // Step 3: quiet hours, checked again with fresh settings. Move the job, send nothing.
     if (!isInsideWindow(at, settings)) {
       await tx.job.update({ where: { id: job.id }, data: { dueAt: nextAllowedTime(at, settings) } });
+      return true;
+    }
+
+    // Stage 6: the daily study log check has its own steps.
+    if (job.kind === "STUDY_LOG_CHECK") {
+      await runStudyLogCheck(tx, job, student, at, settings);
+      await tx.job.update({ where: { id: job.id }, data: { status: "DONE", ranAt: at } });
       return true;
     }
 

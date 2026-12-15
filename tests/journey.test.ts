@@ -30,7 +30,11 @@ async function messageList() {
 // The "duplicate sends" metric from the spec: it must be zero.
 // No two messages may share a student, stage, sequence, recipient and channel.
 async function expectNoDuplicateSends() {
-  const messages = await db.message.findMany({ where: { manual: false }, include: { job: true } });
+  // Study log nudges (stage ACTIVE) repeat daily and carry the date in their key instead.
+  const messages = await db.message.findMany({
+    where: { manual: false, stage: { not: "ACTIVE" } },
+    include: { job: true },
+  });
   const shapes = messages.map(
     (m) => `${m.studentId}:${m.stage}:${m.job?.sequence}:${m.recipient}:${m.channel}`,
   );
