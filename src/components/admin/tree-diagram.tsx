@@ -3,7 +3,8 @@
 import { nextQuestion, visibleContent, type Answers, type Question, type TreeDefinition } from "@/server/engine/questions";
 
 // One box in the drawing: a question with its outgoing branches, or the end of a path.
-type Node = { question: Question | null; content: string[]; branches: { label: string; child: Node }[] };
+type Branch = { label: string; options: string[]; everyAnswer: boolean; child: Node };
+type Node = { question: Question | null; content: string[]; branches: Branch[] };
 
 // Build the drawing by walking the tree exactly as a student would, using the same
 // nextQuestion() the app uses. Answers that lead to the same rest-of-path share one branch.
@@ -23,21 +24,28 @@ function build(tree: TreeDefinition, answers: Answers, depth = 0): Node {
   return {
     question,
     content: [],
-    branches: groups.map((g) => ({
-      label: g.options.length === question.options.length ? "any answer" : g.options.join(" / "),
-      child: g.child,
-    })),
+    branches: groups.map((g) => {
+      const everyAnswer = g.options.length === question.options.length;
+      return { label: everyAnswer ? "any answer" : g.options.join(" / "), options: g.options, everyAnswer, child: g.child };
+    }),
   };
 }
 
-type Props = { tree: TreeDefinition; selectedId: string | null; onSelect: (questionId: string) => void };
+type Props = {
+  tree: TreeDefinition;
+  selectedId: string | null;
+  onSelect: (questionId: string) => void;
+  // Add a question right after `parentId`, shown only for these answers (null = every answer).
+  onAdd: (parentId: string, answers: string[] | null) => void;
+};
 
-// The question tree as a top-down flow. Click a question to edit it.
-export function TreeDiagram({ tree, selectedId, onSelect }: Props) {
+// The question tree as a top-down flow. Click a question to edit it,
+// or the + on a branch to add a question there.
+export function TreeDiagram({ tree, selectedId, onSelect, onAdd }: Props) {
   return (
     <div className="overflow-x-auto rounded-lg border bg-muted/30 p-4" data-testid="tree-diagram">
       <div className="mx-auto w-max">
-        <NodeView node={build(tree, {})} selectedId={selectedId} onSelect={onSelect} />
+        <NodeView node={build(tree, {})} selectedId={selectedId} onSelect={onSelect} onAdd={onAdd} />
       </div>
     </div>
   );
@@ -45,7 +53,7 @@ export function TreeDiagram({ tree, selectedId, onSelect }: Props) {
 
 const line = "bg-foreground/30";
 
-function NodeView({ node, selectedId, onSelect }: { node: Node } & Omit<Props, "tree">) {
+function NodeView({ node, selectedId, onSelect, onAdd }: { node: Node } & Omit<Props, "tree">) {
   if (!node.question) {
     return (
       <div className="rounded-full border border-dashed bg-background px-4 py-2 text-center text-xs">
@@ -82,9 +90,19 @@ function NodeView({ node, selectedId, onSelect }: { node: Node } & Omit<Props, "
               />
             )}
             <div className={`h-4 w-px ${line}`} />
-            <span className="rounded-full border bg-background px-2 py-0.5 text-xs">{branch.label}</span>
+            <span className="flex items-center gap-1 rounded-full border bg-background py-0.5 pr-0.5 pl-2 text-xs">
+              <span>{branch.label}</span>
+              <button
+                aria-label={`Add a question after ${question.id} when the answer is ${branch.label}`}
+                title="Add a question on this branch"
+                className="flex size-4 items-center justify-center rounded-full bg-foreground text-background hover:opacity-80"
+                onClick={() => onAdd(question.id, branch.everyAnswer ? null : branch.options)}
+              >
+                +
+              </button>
+            </span>
             <div className={`h-4 w-px ${line}`} />
-            <NodeView node={branch.child} selectedId={selectedId} onSelect={onSelect} />
+            <NodeView node={branch.child} selectedId={selectedId} onSelect={onSelect} onAdd={onAdd} />
           </div>
         ))}
       </div>

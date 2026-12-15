@@ -131,7 +131,7 @@ test("the clock can be set to an exact second, and a reminder due in quiet hours
   // Whatever day the earlier tests left the clock on, go to 5:59:50 PM and pay.
   await setClock(page, 5, 59, 50, "PM");
   await expect(page.getByTestId("clock-now")).toContainText(/5:59:5\d pm/);
-  await expect(page.getByText("Send window open")).toBeVisible();
+  await expect(page.getByText("Send window open (8:00 AM to 8:00 PM)")).toBeVisible();
   await firePayment(page, { paymentId: "pay_e2e_quiet", studentName: "Quiet Hours" });
 
   // The first message went out at once. The 4-hour reminder would be about 10 PM: it is already planned for 8 AM.
@@ -142,7 +142,7 @@ test("the clock can be set to an exact second, and a reminder due in quiet hours
   // 10:00:00 PM exactly: quiet hours, and nothing new was sent.
   await setClock(page, 10, 0, 0, "PM");
   await expect(page.getByTestId("clock-now")).toContainText(/10:00:0\d pm/);
-  await expect(page.getByText("Quiet hours: messages are held until 08:00")).toBeVisible();
+  await expect(page.getByText("Quiet hours: messages are held until 8:00 AM")).toBeVisible();
   await expect(page.getByRole("row", { name: /PARENT_FORM_REMINDER/ })).toHaveCount(0);
 
   // 7:59:59 AM: one second early, still nothing. 8:00:00 AM: the reminder goes out.
@@ -209,7 +209,7 @@ test("the visual tree editor adds a conditional question, and the simulator foll
   await diagram.getByRole("button", { name: /Which exam\?/ }).click();
   await expect(page.getByTestId("question-2").getByLabel("Question text")).toHaveValue("Which exam?");
 
-  await page.getByRole("button", { name: "Add question" }).click();
+  await page.getByRole("button", { name: "Add question at the end" }).click();
   const card = page.getByTestId("question-4");
   await card.getByLabel("Question id").fill("coaching");
   await card.getByLabel("Question text").fill("Do you attend coaching classes?");
@@ -248,9 +248,18 @@ test("the visual tree editor adds a conditional question, and the simulator foll
   await expect(page.getByText("Onboarding complete. Content shown:")).toBeVisible();
   await expect(coaching).toHaveCount(0);
 
+  // Add a question straight from the diagram, on the "no" branch of exam prep.
+  await diagram.getByRole("button", { name: "Add a question after exam_prep when the answer is no" }).click();
+  const added = page.getByTestId("question-2");
+  await expect(added.getByLabel("Question text")).toHaveValue("New question");
+  await expect(added).toContainText("only if exam_prep is no");
+  await added.getByLabel("Question text").fill("Would you like to explore one?");
+  await expect(diagram.getByRole("button", { name: /Would you like to explore one\?/ })).toHaveCount(1);
+  await expect(page.getByText("Valid. No problems found.")).toBeVisible();
+
   await page.getByRole("button", { name: "Publish" }).click();
   await expect(page.getByText("Published version: 3")).toBeVisible();
-  await expect(page.getByTestId("question-4")).toContainText("coaching");
+  await expect(page.getByTestId("question-5")).toContainText("coaching");
 });
 
 test("the outbox lists every message, and a row opens the full message in a side panel", async ({ page }) => {
@@ -288,7 +297,7 @@ test("the outbox lists every message, and a row opens the full message in a side
 });
 
 test("templates say what they are for, insert variables with a click, and refuse a misspelt one", async ({ page }) => {
-  await page.goto("/admin/config");
+  await page.goto("/admin/templates");
   const card = page.getByTestId("template-APP_LINK_REMINDER_STUDENT");
   await expect(card).toContainText("Reminder to the student: log in to the app");
   await expect(card).toContainText("Every reminder interval until the student logs in");
@@ -320,4 +329,19 @@ test("the metrics page shows the health numbers, and duplicate sends are zero", 
   const duplicates = page.locator("div.rounded-lg").filter({ hasText: "Duplicate sends" }).last();
   await expect(duplicates).toContainText("0");
   await expect(duplicates).toContainText("Must be zero, always");
+});
+
+test("the CRO page shows each CRO's students and calls to make, and the outbox lists what is scheduled next", async ({ page }) => {
+  await page.goto("/admin/cros");
+  await expect(page.getByRole("heading", { name: "Asha Verma" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Rahul Nair" })).toBeVisible();
+  await expect(page.getByText(/\d+ onboarding · \d+ active/).first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Meera Shah" })).toBeVisible();
+
+  await page.goto("/admin/outbox");
+  await expect(page.getByRole("heading", { name: /Scheduled next \(\d+\)/ })).toBeVisible();
+  await expect(page.getByText(/Reminder \d+|Study log check/).first()).toBeVisible();
+
+  await page.goto("/admin");
+  await expect(page.getByRole("columnheader", { name: "Alerts" })).toBeVisible();
 });

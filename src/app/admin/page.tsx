@@ -52,7 +52,9 @@ export default function PipelinePage() {
             <TableHead>Time in stage</TableHead>
             <TableHead>CRO</TableHead>
             <TableHead>Next action due</TableHead>
-            <TableHead>Flags</TableHead>
+            <TableHead title="Anything unusual about this student: paused by an admin, escalated to a CRO call, or sends that failed">
+              Alerts
+            </TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -73,9 +75,24 @@ export default function PipelinePage() {
               <TableCell>{s.croName}</TableCell>
               <TableCell>{formatTime(s.nextDueAt)}</TableCell>
               <TableCell className="space-x-1">
-                {s.paused && <Badge variant="secondary">Paused</Badge>}
-                {s.escalated && <Badge variant="destructive">Escalated</Badge>}
-                {s.failedSends > 0 && <Badge variant="outline">{s.failedSends} failed sends</Badge>}
+                {s.paused && (
+                  <Badge variant="secondary" title="An admin paused automation: nothing is sent until it is resumed">
+                    Paused
+                  </Badge>
+                )}
+                {s.escalated && (
+                  <Badge variant="destructive" title="Reminders did not work: the CRO has an open task to call">
+                    Escalated
+                  </Badge>
+                )}
+                {s.failedSends > 0 && (
+                  <Badge variant="outline" title="Messages that failed and were not rescued by a fallback">
+                    {s.failedSends} failed sends
+                  </Badge>
+                )}
+                {!s.paused && !s.escalated && s.failedSends === 0 && (
+                  <span className="text-xs text-muted-foreground">None</span>
+                )}
               </TableCell>
             </TableRow>
           ))}

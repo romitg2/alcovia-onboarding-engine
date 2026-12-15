@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatClock, formatTime } from "@/lib/format";
+import { formatClock, formatHHMM, formatTime } from "@/lib/format";
 import { trpc } from "@/lib/trpc";
 
 const two = (n: number) => String(n).padStart(2, "0");
@@ -42,10 +42,10 @@ export function ClockBar() {
       {clock.data &&
         (clock.data.insideWindow ? (
           <Badge variant="outline">
-            Send window open ({clock.data.windowStart} to {clock.data.windowEnd})
+            Send window open ({formatHHMM(clock.data.windowStart)} to {formatHHMM(clock.data.windowEnd)})
           </Badge>
         ) : (
-          <Badge variant="destructive">Quiet hours: messages are held until {clock.data.windowStart}</Badge>
+          <Badge variant="destructive">Quiet hours: messages are held until {formatHHMM(clock.data.windowStart)}</Badge>
         ))}
 
       <form

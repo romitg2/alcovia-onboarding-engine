@@ -24,3 +24,4 @@ Every assumption made while building, in one place. The README lists the ones a 
 - Template variables are checked against a per-template list. `{{context}}` exists only for the escalation email.
 - Zero-touch counts any `ADMIN_` event (pause, resend, reassign, contact fix, task close) as a touch.
 - The clock bar sets an exact time of day (hh:mm:ss, AM/PM) instead of fixed +1/+4 hour steps. The clock only moves forward, so a time that has already passed today means tomorrow.
+- The CROs page is a view inside the admin panel (one shared login), not a separate CRO login. CROs are still notified by email.

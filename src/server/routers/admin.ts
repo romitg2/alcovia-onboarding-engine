@@ -158,6 +158,35 @@ export const adminRouter = router({
     }),
   ),
 
+  // What is scheduled but not created yet: reminders and checks that are not due.
+  // A message only exists (and shows in the outbox) once its job has run.
+  upcoming: adminProcedure.query(() =>
+    db.job.findMany({
+      where: { status: "PENDING" },
+      orderBy: { dueAt: "asc" },
+      take: 100,
+      include: { student: { select: { id: true, name: true, paused: true } } },
+    }),
+  ),
+
+  // One block per CRO: their load, their open tasks, their students.
+  cros: adminProcedure.query(() =>
+    db.cro.findMany({
+      orderBy: { name: "asc" },
+      include: {
+        tasks: {
+          where: { status: "OPEN" },
+          orderBy: { createdAt: "asc" },
+          include: { student: { select: { id: true, name: true } } },
+        },
+        students: {
+          orderBy: { stageEnteredAt: "asc" },
+          select: { id: true, name: true, parentName: true, parentPhone: true, stage: true, stageEnteredAt: true, paused: true },
+        },
+      },
+    }),
+  ),
+
   // ---- Simulate ----
 
   // Builds and signs a mock Razorpay webhook. The browser then POSTs it to the real

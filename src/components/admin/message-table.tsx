@@ -93,6 +93,9 @@ export function MessageTable({ messages }: { messages: MessageRow[] }) {
               </TableCell>
               <TableCell>
                 <Badge variant={STATUS_VARIANT[m.status]}>{m.status}</Badge>
+                {m.status === "QUEUED" && (
+                  <div className="text-xs text-muted-foreground">sends {formatTime(m.nextAttemptAt)}</div>
+                )}
                 {m.lastError && <div className="text-xs text-destructive">{m.lastError}</div>}
               </TableCell>
               <TableCell>{m.attempts}</TableCell>

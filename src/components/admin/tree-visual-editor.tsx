@@ -64,6 +64,36 @@ export function TreeVisualEditor({ tree, onChange }: Props) {
     else if (selected === index + by) setSelected(index);
   }
 
+  // The first "question_N" id that is not taken yet.
+  function freshId(): string {
+    let n = questions.length + 1;
+    while (questions.some((q) => q.id === `question_${n}`)) n++;
+    return `question_${n}`;
+  }
+
+  // Add a question from the diagram: it goes right after its parent and is tied to the
+  // branch that was clicked. On an "any answer" branch of a conditional question, the rule
+  // "parent was answered" keeps the new question on that path only.
+  function addOnBranch(parentId: string, answers: string[] | null) {
+    const index = questions.findIndex((q) => q.id === parentId);
+    const parent = questions[index];
+    const values = answers ?? (parent.showIf ? parent.options : null);
+    const rule: Rule | null =
+      values === null
+        ? null
+        : values.length === 1
+          ? { q: parentId, op: "eq", value: values[0] }
+          : { q: parentId, op: "in", value: values };
+    const added: Question = {
+      id: freshId(),
+      text: "New question",
+      options: ["yes", "no"],
+      ...(rule ? { showIf: { all: [rule] } } : {}),
+    };
+    setQuestions([...questions.slice(0, index + 1), added, ...questions.slice(index + 1)]);
+    setSelected(index + 1);
+  }
+
   // The diagram is drawn from a valid tree only: an invalid one may not describe a real flow.
   const drawable = validateTree(tree).length === 0;
 
@@ -74,6 +104,7 @@ export function TreeVisualEditor({ tree, onChange }: Props) {
           tree={tree}
           selectedId={selected === null ? null : (questions[selected]?.id ?? null)}
           onSelect={(id) => setSelected(questions.findIndex((q) => q.id === id))}
+          onAdd={addOnBranch}
         />
       ) : (
         <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
@@ -81,7 +112,7 @@ export function TreeVisualEditor({ tree, onChange }: Props) {
         </p>
       )}
       <p className="text-sm text-muted-foreground">
-        Click a question in the diagram, or in the list, to edit it. A question hidden on every path is in the list only.
+        Click a question to edit it, or the + on a branch to add a question there. A question hidden on every path is in the list only.
       </p>
       <div className="space-y-2">
         {questions.map((question, index) => {
@@ -153,15 +184,16 @@ export function TreeVisualEditor({ tree, onChange }: Props) {
         })}
         <Button
           variant="outline"
+          title="Adds a question at the end, shown on every path"
           onClick={() => {
             setQuestions([
               ...questions,
-              { id: `question_${questions.length + 1}`, text: "New question", options: ["yes", "no"] },
+              { id: freshId(), text: "New question", options: ["yes", "no"] },
             ]);
             setSelected(questions.length); // open the new question straight away
           }}
         >
-          Add question
+          Add question at the end
         </Button>
       </div>
 
