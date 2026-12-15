@@ -54,6 +54,16 @@ export const TEMPLATES = [
     subject: "Please call: {{studentName}}'s family is not responding",
     body: "Hi {{croName}}, messages are not working for {{studentName}}. Please call {{parentName}}. {{context}}",
   },
+  {
+    key: "STUDY_LOG_NUDGE_STUDENT",
+    subject: null,
+    body: "Hi {{studentName}}, you have not filled today's study log yet. It takes a minute: {{link}}",
+  },
+  {
+    key: "STUDY_LOG_NUDGE_PARENT",
+    subject: "{{studentName}} has not filled today's study log",
+    body: "Hi {{parentName}}, {{studentName}} has not filled today's study log on Alcovia. A gentle reminder from you would help.",
+  },
 ];
 
 export const SEED_TREE = {

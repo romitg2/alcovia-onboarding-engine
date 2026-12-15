@@ -2,6 +2,7 @@ import { Prisma, type Settings, type Stage } from "@prisma/client";
 import { getSettings, nowFrom } from "../clock";
 import { db, type Db } from "../db";
 import { nextAllowedTime } from "./quietHours";
+import { scheduleStudyLogCheck } from "./studyLog";
 
 export type EntryPayload = {
   studentName: string;
@@ -155,6 +156,9 @@ async function transition(tx: Db, event: StageEvent, at: Date, settings: Setting
       orderBy: { version: "desc" },
     });
     await tx.student.update({ where: { id: studentId }, data: { treeId: tree.id } });
+  }
+  if (event.type === "ONBOARDING_COMPLETED") {
+    await scheduleStudyLogCheck(tx, studentId, at, settings);
   }
   return { duplicate: false, studentId, transitioned: true };
 }

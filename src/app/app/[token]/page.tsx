@@ -18,10 +18,11 @@ export default function StudentAppPage() {
   const app = trpc.studentApp.get.useQuery({ token });
   const login = trpc.studentApp.login.useMutation(refresh);
   const answer = trpc.studentApp.answer.useMutation(refresh);
+  const studyLog = trpc.studentApp.submitStudyLog.useMutation(refresh);
 
   if (!app.data) return <Shell>Loading...</Shell>;
   if (app.data.status !== "OPEN") return <Shell>{PROBLEMS[app.data.status]}</Shell>;
-  const { firstName, stage, question, content } = app.data;
+  const { firstName, stage, question, content, loggedToday } = app.data;
 
   if (stage === "AWAITING_FIRST_LOGIN") {
     return (
@@ -65,6 +66,16 @@ export default function StudentAppPage() {
         ))}
         <li>Your daily study log</li>
       </ul>
+      <div className="mt-4">
+        {loggedToday ? (
+          <p>Today&apos;s study log is submitted. Nice work!</p>
+        ) : (
+          <Button onClick={() => studyLog.mutate({ token })} disabled={studyLog.isPending}>
+            Submit today&apos;s study log
+          </Button>
+        )}
+        {studyLog.error && <p className="mt-2 text-destructive">{studyLog.error.message}</p>}
+      </div>
     </Shell>
   );
 }

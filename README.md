@@ -39,6 +39,7 @@ Magic values for the mock providers: a phone ending in `1111` fails on WhatsApp 
 - Admin events use keys `admin:{type}:{uuid}` and `resend:{requestId}`.
 - Parked edge case (trial, then payment): the two events have different keys, so today they create two students.
 - Next.js `cacheComponents` is off (every page reads through tRPC, nothing to cache). Prisma is pinned to v6. Local and CI Postgres use passwordless trust auth, bound to localhost.
+- Study log nudge: a check runs daily at 5:00 PM IST. With no student phone on file, the student nudge is skipped and the parent is still told after the delay. The nudge reuses the 30-day app link.
 - A large fast-forward can make a send that is in flight look stuck. That only matters in the demo.
 
 ## Left out of v1 (on purpose)
