@@ -23,3 +23,4 @@ Every assumption made while building, in one place. The README lists the ones a 
 - Escalating an unreachable parent creates the task only (no extra email): the CRO already gets that round's reminder email and the task shows in Needs attention. The reminder schedule carries on, so messages resume as soon as a contact is fixed.
 - Template variables are checked against a per-template list. `{{context}}` exists only for the escalation email.
 - Zero-touch counts any `ADMIN_` event (pause, resend, reassign, contact fix, task close) as a touch.
+- The clock bar sets an exact time of day (hh:mm:ss, AM/PM) instead of fixed +1/+4 hour steps. The clock only moves forward, so a time that has already passed today means tomorrow.

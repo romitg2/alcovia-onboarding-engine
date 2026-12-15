@@ -1,10 +1,10 @@
 import { beforeEach, expect, test } from "vitest";
 import { now } from "@/server/clock";
 import { db } from "@/server/db";
-import { fastForward, jumpToNextDueJob } from "@/server/engine/fastForward";
+import { fastForward, fastForwardToTime, jumpToNextDueJob } from "@/server/engine/fastForward";
 import { runDueJobs } from "@/server/engine/runDueJobs";
 import { tick } from "@/server/engine/tick";
-import { enterStudent, HOUR, ist, resetDb, setNow } from "./helpers";
+import { adminCaller, enterStudent, HOUR, ist, resetDb, setNow } from "./helpers";
 
 beforeEach(resetDb);
 
@@ -139,4 +139,35 @@ test("a message held by quiet hours inside the jump goes out at 8:00 AM, not at 
     expect(m.status).toBe("SENT");
     near(m.sentAt!, ist("2026-12-16 08:00"));
   }
+});
+
+test("the clock can be set to an exact time of day, to the second, and only moves forward", async () => {
+  await setNow(ist("2026-12-15 10:00"));
+  await fastForwardToTime(21, 59, 50); // 9:59:50 PM today
+  near(await now(), new Date("2026-12-15T21:59:50+05:30"));
+
+  // 9:30:15 AM has already passed today, so this means tomorrow.
+  await fastForwardToTime(9, 30, 15);
+  near(await now(), new Date("2026-12-16T09:30:15+05:30"));
+});
+
+test("setting the clock to 8:00:00 AM sends what quiet hours held, and one second earlier does not", async () => {
+  await setNow(ist("2026-12-15 18:00"));
+  await enterStudent();
+  await tick();
+  await fastForwardToTime(22, 0, 0);
+  expect(await db.message.count()).toBe(3);
+
+  await fastForwardToTime(7, 59, 59);
+  expect(await db.message.count()).toBe(3);
+  await fastForwardToTime(8, 0, 0);
+  expect(await db.message.count({ where: { templateKey: "PARENT_FORM_REMINDER", status: "SENT" } })).toBe(2);
+});
+
+test("the admin setClock procedure understands 12 AM and 12 PM", async () => {
+  await setNow(ist("2026-12-15 10:00"));
+  await adminCaller().admin.setClock({ hour: 12, minute: 0, second: 5, period: "PM" });
+  near(await now(), new Date("2026-12-15T12:00:05+05:30"));
+  await adminCaller().admin.setClock({ hour: 12, minute: 0, second: 5, period: "AM" });
+  near(await now(), new Date("2026-12-16T00:00:05+05:30"));
 });

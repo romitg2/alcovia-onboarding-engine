@@ -6,7 +6,7 @@ import { ADMIN_COOKIE, safeEqual, sessionValue } from "../auth";
 import { getSettings, now, nowFrom } from "../clock";
 import { db } from "../db";
 import { applyEvent } from "../engine/applyEvent";
-import { fastForward, jumpToNextDueJob } from "../engine/fastForward";
+import { fastForward, fastForwardToTime, jumpToNextDueJob } from "../engine/fastForward";
 import { closeTask, reassignCro, resendCurrentStep, setPaused, updateContact } from "../engine/overrides";
 import { validateTree } from "../engine/questions";
 import { isInsideWindow } from "../engine/quietHours";
@@ -83,6 +83,22 @@ export const adminRouter = router({
   fastForward: adminProcedure
     .input(z.object({ hours: z.number().positive().max(24 * 30) }))
     .mutation(({ input }) => fastForward(input.hours * 60 * 60 * 1000)),
+
+  // Set the simulated clock to an exact time, e.g. 9:59:50 PM. Moves forward to the next such moment.
+  setClock: adminProcedure
+    .input(
+      z.object({
+        hour: z.number().int().min(1).max(12),
+        minute: z.number().int().min(0).max(59),
+        second: z.number().int().min(0).max(59),
+        period: z.enum(["AM", "PM"]),
+      }),
+    )
+    .mutation(({ input }) => {
+      // 12 AM is hour 0 and 12 PM is hour 12.
+      const hour24 = (input.hour % 12) + (input.period === "PM" ? 12 : 0);
+      return fastForwardToTime(hour24, input.minute, input.second);
+    }),
 
   jumpToNextDueJob: adminProcedure.mutation(async () => ({ jumpedTo: await jumpToNextDueJob() })),
 
