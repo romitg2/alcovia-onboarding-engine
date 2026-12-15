@@ -19,3 +19,4 @@ Every assumption made while building, in one place. The README lists the ones a 
 - Admin actions are recorded as events too: `ADMIN_CONTACT_UPDATED` and `ADMIN_TASK_CLOSED` are two event types added beyond the spec's list.
 - A failed send drops off Needs attention once its fallback or a later message reached the same contact, or the student left that stage.
 - Fast-forward runs send retries at their own times on the way, but jobs only once at the end, so a big jump shows the retry-then-fallback story without creating a backlog of reminders.
+- The question tree editor has a visual tab (question cards, option chips, a "show only if" rule builder) and a JSON tab over the same data. It validates on every edit in the browser with the same function the server runs again on publish. The visual rule builder handles one group of rules (all or any); a mixed condition is edited in the JSON tab.
