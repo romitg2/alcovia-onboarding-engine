@@ -13,7 +13,19 @@ type Settings = {
   windowEnd: string;
   sendMaxAttempts: number;
   stuckAfterHours: number;
+  linkExpiryDays: number;
+  studyLogCheckTime: string;
+  parentNudgeDelayMinutes: number;
 };
+
+type NumberKey =
+  | "reminderIntervalMinutes"
+  | "maxReminders"
+  | "sendMaxAttempts"
+  | "stuckAfterHours"
+  | "linkExpiryDays"
+  | "parentNudgeDelayMinutes";
+type TimeKey = "windowStart" | "windowEnd" | "studyLogCheckTime";
 
 // `initial` comes from the server. The parent only renders this once it has loaded.
 export function SettingsForm({ initial }: { initial: Settings }) {
@@ -21,7 +33,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
   const [form, setForm] = useState(initial);
   const save = trpc.admin.updateSettings.useMutation({ onSuccess: () => utils.invalidate() });
 
-  const number = (key: "reminderIntervalMinutes" | "maxReminders" | "sendMaxAttempts" | "stuckAfterHours", label: string) => (
+  const number = (key: NumberKey, label: string) => (
     <div>
       <Label htmlFor={key}>{label}</Label>
       <Input
@@ -32,7 +44,7 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       />
     </div>
   );
-  const time = (key: "windowStart" | "windowEnd", label: string) => (
+  const time = (key: TimeKey, label: string) => (
     <div>
       <Label htmlFor={key}>{label}</Label>
       <Input id={key} type="time" value={form[key]} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
@@ -53,6 +65,10 @@ export function SettingsForm({ initial }: { initial: Settings }) {
       {time("windowEnd", "Send window ends (IST)")}
       {number("sendMaxAttempts", "Send attempts before giving up")}
       {number("stuckAfterHours", "Flag as stuck after (hours)")}
+      {number("linkExpiryDays", "Parent form link expires after (days)")}
+      <div />
+      {time("studyLogCheckTime", "Daily study log check (IST)")}
+      {number("parentNudgeDelayMinutes", "Then tell the parent after (minutes)")}
       <div className="col-span-2 flex items-center gap-3">
         <Button type="submit" disabled={save.isPending}>
           Save settings

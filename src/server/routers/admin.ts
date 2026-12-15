@@ -243,6 +243,9 @@ export const adminRouter = router({
       windowEnd: s.windowEnd,
       sendMaxAttempts: s.sendMaxAttempts,
       stuckAfterHours: s.stuckAfterHours,
+      linkExpiryDays: s.linkExpiryDays,
+      studyLogCheckTime: s.studyLogCheckTime,
+      parentNudgeDelayMinutes: s.parentNudgeDelayMinutes,
     };
   }),
 
@@ -257,6 +260,9 @@ export const adminRouter = router({
           windowEnd: z.string().regex(HHMM),
           sendMaxAttempts: z.number().int().min(1).max(10),
           stuckAfterHours: z.number().int().min(1).max(24 * 30),
+          linkExpiryDays: z.number().int().min(1).max(90),
+          studyLogCheckTime: z.string().regex(HHMM),
+          parentNudgeDelayMinutes: z.number().int().min(1).max(24 * 60),
         })
         .refine((s) => s.windowStart < s.windowEnd, { message: "Quiet hours: start must be before end" }),
     )

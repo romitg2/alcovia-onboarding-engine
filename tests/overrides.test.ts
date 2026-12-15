@@ -24,6 +24,19 @@ beforeEach(async () => {
 
 const admin = () => adminCaller().admin;
 
+// The seeded settings, as the config form would send them.
+const DEFAULTS = {
+  reminderIntervalMinutes: 240,
+  maxReminders: 6,
+  windowStart: "08:00",
+  windowEnd: "20:00",
+  sendMaxAttempts: 3,
+  stuckAfterHours: 24,
+  linkExpiryDays: 7,
+  studyLogCheckTime: "17:00",
+  parentNudgeDelayMinutes: 120,
+};
+
 test("pause stops sends, resume sends the due message once", async () => {
   const student = await enterStudent();
   await tick();
@@ -100,28 +113,14 @@ test("a resend goes out even when the student is paused, and extends an expired 
 });
 
 test("a changed interval applies to the next job scheduled", async () => {
-  await admin().updateSettings({
-    reminderIntervalMinutes: 120,
-    maxReminders: 6,
-    windowStart: "08:00",
-    windowEnd: "20:00",
-    sendMaxAttempts: 3,
-    stuckAfterHours: 24,
-  });
+  await admin().updateSettings({ ...DEFAULTS, reminderIntervalMinutes: 120 });
   await enterStudent();
   await tick();
   const [first, next] = await db.job.findMany({ orderBy: { sequence: "asc" } });
   expect(next.dueAt.getTime() - first.ranAt!.getTime()).toBe(2 * HOUR);
 
   await expect(
-    admin().updateSettings({
-      reminderIntervalMinutes: 120,
-      maxReminders: 6,
-      windowStart: "20:00",
-      windowEnd: "08:00",
-      sendMaxAttempts: 3,
-      stuckAfterHours: 24,
-    }),
+    admin().updateSettings({ ...DEFAULTS, windowStart: "20:00", windowEnd: "08:00" }),
   ).rejects.toThrow();
 });
 
@@ -319,4 +318,36 @@ test("closing a task by hand clears it from Needs attention and the escalated ba
   expect(await db.event.count({ where: { type: "ADMIN_TASK_CLOSED" } })).toBe(1);
   // The stage is untouched: closing a task is not a transition.
   expect((await db.student.findUniqueOrThrow({ where: { id: student.id } })).stage).toBe("AWAITING_PARENT_FORM");
+});
+
+test("link expiry, study log check time and parent delay are configurable with no restart", async () => {
+  expect(await admin().settings()).toEqual(DEFAULTS);
+  await admin().updateSettings({
+    ...DEFAULTS,
+    linkExpiryDays: 2,
+    studyLogCheckTime: "16:00",
+    parentNudgeDelayMinutes: 30,
+  });
+
+  // The next link created expires in 2 days.
+  const student = await enterStudent();
+  const link = await db.link.findFirstOrThrow({ where: { studentId: student.id } });
+  expect(link.expiresAt.getTime() - link.createdAt.getTime()).toBe(2 * 24 * HOUR);
+
+  // The next study log check is at 4:00 PM, and the parent is told 30 minutes later.
+  const { token } = await studentInOnboarding("pay_2", { studentName: "Kabir Rao" });
+  const app = publicCaller().studentApp;
+  await app.answer({ token, questionId: "grade", value: "10" });
+  await app.answer({ token, questionId: "exam_prep", value: "no" });
+  await app.answer({ token, questionId: "business_interest", value: "no" });
+  const check = await db.job.findFirstOrThrow({ where: { kind: "STUDY_LOG_CHECK" } });
+  expect(check.dueAt).toEqual(ist("2026-12-15 16:00"));
+
+  await setNow(ist("2026-12-15 16:00"));
+  await tick();
+  const parentStep = await db.job.findFirstOrThrow({ where: { kind: "STUDY_LOG_CHECK", sequence: 1 } });
+  expect(parentStep.dueAt.getTime() - ist("2026-12-15 16:00").getTime()).toBeLessThan(31 * 60 * 1000);
+  expect(parentStep.dueAt.getTime() - ist("2026-12-15 16:00").getTime()).toBeGreaterThanOrEqual(30 * 60 * 1000);
+
+  await expect(admin().updateSettings({ ...DEFAULTS, studyLogCheckTime: "5pm" })).rejects.toThrow();
 });
